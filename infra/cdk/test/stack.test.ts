@@ -67,3 +67,33 @@ test("bus fans out to filtered SQS queues with DLQs, and executors per size tier
   t.resourceCountIs("AWS::Scheduler::ScheduleGroup", 1);
   t.hasResourceProperties("AWS::Logs::LogGroup", { RetentionInDays: 14 });
 });
+
+test("web on S3 + CloudFront is off by default (docker hosting stays)", () => {
+  const { template: t } = template();
+  t.resourceCountIs("AWS::CloudFront::Distribution", 0);
+});
+
+test("ZIPLINE_WEB_HOSTING=s3 adds a private bucket behind CloudFront with OAC and SPA fallback", () => {
+  const { template: t } = template({ ZIPLINE_WEB_HOSTING: "s3" });
+  t.hasResourceProperties("AWS::S3::Bucket", {
+    BucketName: "zipline-nonprod-web-840854325365",
+    PublicAccessBlockConfiguration: {
+      BlockPublicAcls: true,
+      BlockPublicPolicy: true,
+      IgnorePublicAcls: true,
+      RestrictPublicBuckets: true,
+    },
+  });
+  t.resourceCountIs("AWS::CloudFront::OriginAccessControl", 1);
+  t.resourceCountIs("AWS::CloudFront::Function", 1);
+  const dist = Object.values(t.findResources("AWS::CloudFront::Distribution"))[0] as {
+    Properties: { DistributionConfig: { CacheBehaviors: { PathPattern: string }[]; DefaultRootObject: string } };
+  };
+  const paths = dist.Properties.DistributionConfig.CacheBehaviors.map((b) => b.PathPattern).sort();
+  assert.deepEqual(paths, ["/.well-known/*", "/api/*", "/rpc/*"]);
+  assert.equal(dist.Properties.DistributionConfig.DefaultRootObject, "index.html");
+});
+
+test("ZIPLINE_WEB_HOSTING rejects unknown values", () => {
+  assert.throws(() => buildApp({ ZIPLINE_WEB_HOSTING: "ftp" }), /docker or s3/);
+});

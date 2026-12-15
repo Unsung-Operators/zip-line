@@ -6,6 +6,8 @@ export interface ZiplineConfig {
   region: string;
   /** Days CloudWatch keeps Lambda and API logs. */
   logRetentionDays: number;
+  /** Where the web front end is served: `docker` (today's web image, default) or `s3` (S3 + CloudFront). */
+  webHosting: "docker" | "s3";
 }
 
 export const DEFAULT_ACCOUNT = "840854325365";
@@ -22,7 +24,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ZiplineConfig 
     account: env.ZIPLINE_AWS_ACCOUNT?.trim() || DEFAULT_ACCOUNT,
     region: env.ZIPLINE_AWS_REGION?.trim() || DEFAULT_REGION,
     logRetentionDays: Number(env.ZIPLINE_LOG_RETENTION_DAYS ?? 14) || 14,
+    webHosting: readWebHosting(env.ZIPLINE_WEB_HOSTING),
   };
 }
 
 export const prefix = (config: ZiplineConfig) => `zipline-${config.stage}`;
+
+function readWebHosting(value: string | undefined): "docker" | "s3" {
+  const v = value?.trim().toLowerCase() || "docker";
+  if (v !== "docker" && v !== "s3") throw new Error(`ZIPLINE_WEB_HOSTING must be docker or s3: ${v}`);
+  return v;
+}

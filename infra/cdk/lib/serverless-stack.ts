@@ -21,6 +21,7 @@ import type { Construct } from "constructs";
 import type { ZiplineConfig } from "./config.js";
 import { prefix } from "./config.js";
 import { PLACEHOLDER_HANDLER } from "./placeholder.js";
+import { ZiplineWeb } from "./web.js";
 
 /** Executor sizes; a run starts small and the bus moves it up a tier when it starts real work (#14, #15). */
 export const SIZE_TIERS = { small: 512, medium: 2048, large: 4096, xlarge: 10240 } as const;
@@ -240,6 +241,10 @@ export class ZiplineServerlessStack extends Stack {
       f.addToRolePolicy(
         new iam.PolicyStatement({ actions: ["iam:PassRole"], resources: [schedulerRole.roleArn] }),
       );
+    }
+
+    if (config.webHosting === "s3") {
+      new ZiplineWeb(this, "Web", { name, account: config.account, httpApiEndpoint: this.httpApi.apiEndpoint });
     }
 
     new CfnOutput(this, "HttpApiUrl", { value: this.httpApi.apiEndpoint });

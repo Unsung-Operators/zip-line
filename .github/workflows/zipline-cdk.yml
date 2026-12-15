@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - "infra/cdk/**"
+      - "apps/web/**"
       - ".github/workflows/zipline-cdk.yml"
   workflow_dispatch:
 
@@ -21,6 +22,8 @@ permissions:
 
 env:
   ZIPLINE_STAGE: nonprod
+  # The nonprod serverless stack serves the web app from S3 + CloudFront (#12).
+  ZIPLINE_WEB_HOSTING: s3
   AWS_REGION: us-east-1
 
 jobs:
@@ -70,3 +73,12 @@ jobs:
           BUCKET="zipline-${ZIPLINE_STAGE}-cdk-assets-840854325365-${AWS_REGION}"
           aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null || aws s3api create-bucket --bucket "$BUCKET"
       - run: pnpm run cdk:deploy
+      - name: Build web app
+        if: env.ZIPLINE_WEB_HOSTING == 's3'
+        working-directory: .
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm turbo build --filter=@rakazo/web
+      - name: Publish web app
+        if: env.ZIPLINE_WEB_HOSTING == 's3'
+        run: scripts/publish-web.sh "zipline-${ZIPLINE_STAGE}-serverless" ../../apps/web/dist
