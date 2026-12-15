@@ -1,0 +1,6 @@
+{
+  "app": "node --import tsx bin/zipline.ts",
+  "context": {
+    "@aws-cdk/core:newStyleStackSynthesis": true
+  }
+}
