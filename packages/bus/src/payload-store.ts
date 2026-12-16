@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { GetObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
+import type { S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 
 /** SNS and SQS cap a message at 256 KiB including attributes; keep headroom. */
 export const INLINE_LIMIT_BYTES = 200 * 1024;
@@ -19,7 +20,11 @@ export type PayloadStore = {
   unpack(envelope: Envelope): Promise<unknown>;
 };
 
-export function createS3PayloadStore(s3: S3Client, bucket: string, limit = INLINE_LIMIT_BYTES): PayloadStore {
+export function createS3PayloadStore(
+  s3: S3Client,
+  bucket: string,
+  limit = INLINE_LIMIT_BYTES,
+): PayloadStore {
   return {
     async pack(envelope) {
       const size = Buffer.byteLength(JSON.stringify(envelope));

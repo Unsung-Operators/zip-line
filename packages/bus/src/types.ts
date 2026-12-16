@@ -54,7 +54,11 @@ export interface Bus {
     options?: PublishOptions,
   ): Promise<{ id: string }>;
   /** Register `queue` as a consumer. Registering the same queue name twice replaces the handler. */
-  subscribe<T>(queue: string, options: SubscribeOptions, handler: BusHandler<T>): Promise<Subscription>;
+  subscribe<T>(
+    queue: string,
+    options: SubscribeOptions,
+    handler: BusHandler<T>,
+  ): Promise<Subscription>;
   close(): Promise<void>;
 }
 

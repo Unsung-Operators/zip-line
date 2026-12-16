@@ -1,28 +1,17 @@
 import { randomUUID } from "node:crypto";
-import {
-  CreateTopicCommand,
-  PublishCommand,
-  SubscribeCommand,
-  type SNSClient,
-} from "@aws-sdk/client-sns";
+import type { SNSClient } from "@aws-sdk/client-sns";
+import { CreateTopicCommand, PublishCommand, SubscribeCommand } from "@aws-sdk/client-sns";
+import type { Message, SQSClient } from "@aws-sdk/client-sqs";
 import {
   CreateQueueCommand,
   DeleteMessageCommand,
   GetQueueAttributesCommand,
   ReceiveMessageCommand,
   SetQueueAttributesCommand,
-  type Message,
-  type SQSClient,
 } from "@aws-sdk/client-sqs";
-import { type Envelope, type PayloadStore } from "./payload-store";
-import {
-  type Bus,
-  type BusAttributes,
-  type BusHandler,
-  DEFAULT_MAX_RECEIVES,
-  type PublishOptions,
-  type SubscribeOptions,
-} from "./types";
+import type { Envelope, PayloadStore } from "./payload-store";
+import type { Bus, BusAttributes, BusHandler, PublishOptions, SubscribeOptions } from "./types";
+import { DEFAULT_MAX_RECEIVES } from "./types";
 
 export type AwsBusOptions = {
   sns: SNSClient;
@@ -71,25 +60,37 @@ export function createAwsBus(options: AwsBusOptions): Bus {
       new CreateQueueCommand({ QueueName: queueName(`${name}-dlq`, fifo), Attributes: fifoAttrs }),
     );
     const dlqArn = (
-      await sqs.send(new GetQueueAttributesCommand({ QueueUrl: dlq.QueueUrl, AttributeNames: ["QueueArn"] }))
+      await sqs.send(
+        new GetQueueAttributesCommand({ QueueUrl: dlq.QueueUrl, AttributeNames: ["QueueArn"] }),
+      )
     ).Attributes?.QueueArn;
     const main = await sqs.send(
       new CreateQueueCommand({
         QueueName: queueName(name, fifo),
         Attributes: {
           ...fifoAttrs,
-          RedrivePolicy: JSON.stringify({ deadLetterTargetArn: dlqArn, maxReceiveCount: maxReceives }),
+          RedrivePolicy: JSON.stringify({
+            deadLetterTargetArn: dlqArn,
+            maxReceiveCount: maxReceives,
+          }),
         },
       }),
     );
     const arn = (
-      await sqs.send(new GetQueueAttributesCommand({ QueueUrl: main.QueueUrl, AttributeNames: ["QueueArn"] }))
+      await sqs.send(
+        new GetQueueAttributesCommand({ QueueUrl: main.QueueUrl, AttributeNames: ["QueueArn"] }),
+      )
     ).Attributes?.QueueArn;
     return { url: main.QueueUrl as string, arn: arn as string };
   }
 
   return {
-    async publish<T>(topic: string, payload: T, attributes: BusAttributes = {}, opts: PublishOptions = {}) {
+    async publish<T>(
+      topic: string,
+      payload: T,
+      attributes: BusAttributes = {},
+      opts: PublishOptions = {},
+    ) {
       const id = randomUUID();
       const fifo = fifoTopics.has(topic);
       const envelope = await payloads.pack({
@@ -103,10 +104,16 @@ export function createAwsBus(options: AwsBusOptions): Bus {
           TopicArn: await topicArn(topic),
           Message: JSON.stringify(envelope),
           MessageAttributes: Object.fromEntries(
-            Object.entries(attributes).map(([key, value]) => [key, { DataType: "String", StringValue: value }]),
+            Object.entries(attributes).map(([key, value]) => [
+              key,
+              { DataType: "String", StringValue: value },
+            ]),
           ),
           ...(fifo
-            ? { MessageGroupId: opts.groupId ?? topic, MessageDeduplicationId: envelope.idempotencyKey }
+            ? {
+                MessageGroupId: opts.groupId ?? topic,
+                MessageDeduplicationId: envelope.idempotencyKey,
+              }
             : {}),
         }),
       );
@@ -152,9 +159,8 @@ export function createAwsBus(options: AwsBusOptions): Bus {
           }),
         );
       } else {
-        url = (
-          await sqs.send(new CreateQueueCommand({ QueueName: queueName(queue, fifo) }))
-        ).QueueUrl as string;
+        url = (await sqs.send(new CreateQueueCommand({ QueueName: queueName(queue, fifo) })))
+          .QueueUrl as string;
       }
 
       let running = true;
@@ -182,7 +188,10 @@ export function createAwsBus(options: AwsBusOptions): Bus {
             try {
               const envelope = JSON.parse(raw.Body ?? "{}") as Envelope;
               const attributes = Object.fromEntries(
-                Object.entries(raw.MessageAttributes ?? {}).map(([k, v]) => [k, v.StringValue ?? ""]),
+                Object.entries(raw.MessageAttributes ?? {}).map(([k, v]) => [
+                  k,
+                  v.StringValue ?? "",
+                ]),
               );
               await handler({
                 id: envelope.id,
@@ -193,7 +202,9 @@ export function createAwsBus(options: AwsBusOptions): Bus {
                 groupId: envelope.groupId,
                 receiveCount: Number(raw.Attributes?.ApproximateReceiveCount ?? 1),
               });
-              await sqs.send(new DeleteMessageCommand({ QueueUrl: url, ReceiptHandle: raw.ReceiptHandle }));
+              await sqs.send(
+                new DeleteMessageCommand({ QueueUrl: url, ReceiptHandle: raw.ReceiptHandle }),
+              );
             } catch {
               // Not deleted: SQS redelivers after the visibility timeout and redrives to the DLQ.
             }

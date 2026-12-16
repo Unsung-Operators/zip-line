@@ -18,7 +18,11 @@ describe("memory bus", () => {
   it("filters by message attributes and ignores other topics", async () => {
     const bus = createMemoryBus();
     const got: string[] = [];
-    await bus.subscribe("q", { topic: "runs", filter: { kind: ["a", "b"] } }, async (m) => void got.push(m.attributes.kind));
+    await bus.subscribe(
+      "q",
+      { topic: "runs", filter: { kind: ["a", "b"] } },
+      async (m) => void got.push(m.attributes.kind),
+    );
     await bus.publish("runs", 1, { kind: "a" });
     await bus.publish("runs", 2, { kind: "c" });
     await bus.publish("runs", 3, {});
@@ -57,18 +61,27 @@ describe("memory bus", () => {
   it("deduplicates by idempotency key on FIFO queues and keeps group order", async () => {
     const bus = createMemoryBus();
     const seen: unknown[] = [];
-    await bus.subscribe("q", { topic: "t", fifo: true }, async (m) => void seen.push([m.groupId, m.payload]));
+    await bus.subscribe(
+      "q",
+      { topic: "t", fifo: true },
+      async (m) => void seen.push([m.groupId, m.payload]),
+    );
     await bus.publish("t", 1, {}, { idempotencyKey: "a", groupId: "thread" });
     await bus.publish("t", 1, {}, { idempotencyKey: "a", groupId: "thread" });
     await bus.publish("t", 2, {}, { idempotencyKey: "b", groupId: "thread" });
     await bus.idle();
-    expect(seen).toEqual([["thread", 1], ["thread", 2]]);
+    expect(seen).toEqual([
+      ["thread", 1],
+      ["thread", 2],
+    ]);
   });
 
   it("stops delivering after the subscription stops", async () => {
     const bus = createMemoryBus();
     let calls = 0;
-    const sub = await bus.subscribe("q", { topic: "t" }, async () => void (calls += 1));
+    const sub = await bus.subscribe("q", { topic: "t" }, async () => {
+      calls += 1;
+    });
     await sub.stop();
     await bus.publish("t", 1);
     await bus.idle();

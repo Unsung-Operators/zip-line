@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { matchesFilter } from "./filter";
-import {
-  type Bus,
-  type BusAttributes,
-  type BusHandler,
-  type BusMessage,
-  DEFAULT_MAX_RECEIVES,
-  type PublishOptions,
-  type SubscribeOptions,
+import type {
+  Bus,
+  BusAttributes,
+  BusHandler,
+  BusMessage,
+  PublishOptions,
+  SubscribeOptions,
 } from "./types";
+import { DEFAULT_MAX_RECEIVES } from "./types";
 
 type QueueState = {
   name: string;
@@ -54,7 +54,12 @@ export function createMemoryBus(): MemoryBus {
   }
 
   return {
-    async publish<T>(topic: string, payload: T, attributes: BusAttributes = {}, options: PublishOptions = {}) {
+    async publish<T>(
+      topic: string,
+      payload: T,
+      attributes: BusAttributes = {},
+      options: PublishOptions = {},
+    ) {
       const id = randomUUID();
       const message: BusMessage = {
         id,
@@ -66,7 +71,8 @@ export function createMemoryBus(): MemoryBus {
         receiveCount: 1,
       };
       for (const queue of queues.values()) {
-        if (queue.options.topic !== topic || !matchesFilter(queue.options.filter, attributes)) continue;
+        if (queue.options.topic !== topic || !matchesFilter(queue.options.filter, attributes))
+          continue;
         if (queue.options.fifo) {
           if (queue.seen.has(message.idempotencyKey)) continue;
           queue.seen.add(message.idempotencyKey);

@@ -22,7 +22,8 @@ export type BusEnv = Record<string, string | undefined>;
 export function createBusFromEnv(env: BusEnv = process.env): Bus {
   const driver = (env.BUS_DRIVER ?? "memory").trim().toLowerCase();
   if (driver === "memory") return createMemoryBus();
-  if (driver !== "aws") throw new Error(`Unknown BUS_DRIVER "${env.BUS_DRIVER}". Use memory or aws.`);
+  if (driver !== "aws")
+    throw new Error(`Unknown BUS_DRIVER "${env.BUS_DRIVER}". Use memory or aws.`);
   const bucket = env.BUS_PAYLOAD_BUCKET;
   if (!bucket) throw new Error("BUS_DRIVER=aws needs BUS_PAYLOAD_BUCKET for oversized payloads.");
   return createAwsBus({
@@ -30,7 +31,9 @@ export function createBusFromEnv(env: BusEnv = process.env): Bus {
     sqs: new SQSClient({}),
     payloads: createS3PayloadStore(new S3Client({}), bucket),
     namePrefix: env.BUS_NAME_PREFIX,
-    fifoTopics: env.BUS_FIFO_TOPICS?.split(",").map((s) => s.trim()).filter(Boolean),
+    fifoTopics: env.BUS_FIFO_TOPICS?.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
     provision: !["0", "false", "off", "no"].includes((env.BUS_PROVISION ?? "true").toLowerCase()),
   });
 }
