@@ -15,12 +15,12 @@ pnpm run synth    # no AWS credentials needed: account and region are fixed, no 
 
 ## Settings
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `ZIPLINE_STAGE` | `nonprod` | Stage; every stack, role, function, table, queue and bucket name starts with `zipline-<stage>-`. |
-| `ZIPLINE_AWS_ACCOUNT` | `840854325365` | Target account (command center). |
-| `ZIPLINE_AWS_REGION` | `us-east-1` | Target region. |
-| `ZIPLINE_LOG_RETENTION_DAYS` | `14` | CloudWatch log retention. |
+| Variable                     | Default        | Meaning                                                                                          |
+| ---------------------------- | -------------- | ------------------------------------------------------------------------------------------------ |
+| `ZIPLINE_STAGE`              | `nonprod`      | Stage; every stack, role, function, table, queue and bucket name starts with `zipline-<stage>-`. |
+| `ZIPLINE_AWS_ACCOUNT`        | `840854325365` | Target account (command center).                                                                 |
+| `ZIPLINE_AWS_REGION`         | `us-east-1`    | Target region.                                                                                   |
+| `ZIPLINE_LOG_RETENTION_DAYS` | `14`           | CloudWatch log retention.                                                                        |
 
 ## What it creates (stack `zipline-<stage>-serverless`)
 

@@ -27,7 +27,15 @@ test("named resources carry the stage prefix", () => {
     string,
     { Type: string; Properties?: Record<string, unknown> }
   >;
-  const nameKeys = ["FunctionName", "TableName", "TopicName", "QueueName", "RoleName", "BucketName", "Name"];
+  const nameKeys = [
+    "FunctionName",
+    "TableName",
+    "TopicName",
+    "QueueName",
+    "RoleName",
+    "BucketName",
+    "Name",
+  ];
   let checked = 0;
   for (const r of Object.values(resources)) {
     for (const key of nameKeys) {
@@ -46,8 +54,14 @@ test("bus fans out to filtered SQS queues with DLQs, and executors per size tier
   t.resourceCountIs("AWS::SNS::Topic", 1);
   t.resourceCountIs("AWS::SQS::Queue", 8);
   t.resourceCountIs("AWS::SNS::Subscription", 4);
-  t.hasResourceProperties("AWS::Lambda::Function", { FunctionName: "zipline-nonprod-executor-xlarge", MemorySize: 10240 });
-  t.hasResourceProperties("AWS::Lambda::Function", { FunctionName: "zipline-nonprod-executor-small", MemorySize: 512 });
+  t.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "zipline-nonprod-executor-xlarge",
+    MemorySize: 10240,
+  });
+  t.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "zipline-nonprod-executor-small",
+    MemorySize: 512,
+  });
   t.resourceCountIs("AWS::DynamoDB::GlobalTable", 2);
   t.resourceCountIs("AWS::ApiGatewayV2::Api", 2);
   t.resourceCountIs("AWS::Scheduler::ScheduleGroup", 1);

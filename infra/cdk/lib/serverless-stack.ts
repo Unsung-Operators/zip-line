@@ -1,24 +1,25 @@
+import type { StackProps } from "aws-cdk-lib";
 import {
   aws_apigatewayv2 as apigw,
-  aws_apigatewayv2_integrations as integrations,
+  CfnOutput,
+  Duration,
   aws_dynamodb as dynamodb,
   aws_iam as iam,
+  aws_apigatewayv2_integrations as integrations,
   aws_lambda as lambda,
-  aws_lambda_event_sources as sources,
   aws_logs as logs,
+  RemovalPolicy,
+  Stack,
   aws_s3 as s3,
   aws_scheduler as scheduler,
   aws_sns as sns,
-  aws_sns_subscriptions as subs,
+  aws_lambda_event_sources as sources,
   aws_sqs as sqs,
-  CfnOutput,
-  Duration,
-  RemovalPolicy,
-  Stack,
-  type StackProps,
+  aws_sns_subscriptions as subs,
 } from "aws-cdk-lib";
 import type { Construct } from "constructs";
-import { prefix, type ZiplineConfig } from "./config.js";
+import type { ZiplineConfig } from "./config.js";
+import { prefix } from "./config.js";
 import { PLACEHOLDER_HANDLER } from "./placeholder.js";
 
 /** Executor sizes; a run starts small and the bus moves it up a tier when it starts real work (#14, #15). */
@@ -76,7 +77,10 @@ export class ZiplineServerlessStack extends Stack {
       billing: dynamodb.Billing.onDemand(),
       timeToLiveAttribute: "ttl",
       globalSecondaryIndexes: [
-        { indexName: "byUser", partitionKey: { name: "userId", type: dynamodb.AttributeType.STRING } },
+        {
+          indexName: "byUser",
+          partitionKey: { name: "userId", type: dynamodb.AttributeType.STRING },
+        },
       ],
       removalPolicy: RemovalPolicy.DESTROY,
     });
@@ -101,7 +105,10 @@ export class ZiplineServerlessStack extends Stack {
     // --- Bus: SNS topic fanned out to SQS queues, filtered by the `kind` attribute -------------
     const bus = new sns.Topic(this, "Bus", { topicName: `${name}-bus` });
     const queues = {} as Record<keyof typeof QUEUES, sqs.Queue>;
-    for (const [key, kinds] of Object.entries(QUEUES) as [keyof typeof QUEUES, readonly string[]][]) {
+    for (const [key, kinds] of Object.entries(QUEUES) as [
+      keyof typeof QUEUES,
+      readonly string[],
+    ][]) {
       const dlq = new sqs.Queue(this, `${key}Dlq`, {
         queueName: `${name}-${key}-dlq`,
         retentionPeriod: Duration.days(14),
@@ -206,7 +213,9 @@ export class ZiplineServerlessStack extends Stack {
     }
 
     // --- Routines: EventBridge Scheduler one-shots (#8) ---------------------------------------
-    const scheduleGroup = new scheduler.CfnScheduleGroup(this, "ScheduleGroup", { name: `${name}-routines` });
+    const scheduleGroup = new scheduler.CfnScheduleGroup(this, "ScheduleGroup", {
+      name: `${name}-routines`,
+    });
     const schedulerRole = new iam.Role(this, "SchedulerRole", {
       roleName: `${name}-scheduler`,
       assumedBy: new iam.ServicePrincipal("scheduler.amazonaws.com", {
@@ -217,8 +226,15 @@ export class ZiplineServerlessStack extends Stack {
     for (const f of [api, worker]) {
       f.addToRolePolicy(
         new iam.PolicyStatement({
-          actions: ["scheduler:CreateSchedule", "scheduler:UpdateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule"],
-          resources: [`arn:aws:scheduler:${config.region}:${config.account}:schedule/${scheduleGroup.name}/*`],
+          actions: [
+            "scheduler:CreateSchedule",
+            "scheduler:UpdateSchedule",
+            "scheduler:DeleteSchedule",
+            "scheduler:GetSchedule",
+          ],
+          resources: [
+            `arn:aws:scheduler:${config.region}:${config.account}:schedule/${scheduleGroup.name}/*`,
+          ],
         }),
       );
       f.addToRolePolicy(
