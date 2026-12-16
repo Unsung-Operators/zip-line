@@ -32,6 +32,7 @@ export const prefix = (config: ZiplineConfig) => `zipline-${config.stage}`;
 
 function readWebHosting(value: string | undefined): "docker" | "s3" {
   const v = value?.trim().toLowerCase() || "docker";
-  if (v !== "docker" && v !== "s3") throw new Error(`ZIPLINE_WEB_HOSTING must be docker or s3: ${v}`);
+  if (v !== "docker" && v !== "s3")
+    throw new Error(`ZIPLINE_WEB_HOSTING must be docker or s3: ${v}`);
   return v;
 }

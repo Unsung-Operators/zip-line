@@ -87,7 +87,9 @@ test("ZIPLINE_WEB_HOSTING=s3 adds a private bucket behind CloudFront with OAC an
   t.resourceCountIs("AWS::CloudFront::OriginAccessControl", 1);
   t.resourceCountIs("AWS::CloudFront::Function", 1);
   const dist = Object.values(t.findResources("AWS::CloudFront::Distribution"))[0] as {
-    Properties: { DistributionConfig: { CacheBehaviors: { PathPattern: string }[]; DefaultRootObject: string } };
+    Properties: {
+      DistributionConfig: { CacheBehaviors: { PathPattern: string }[]; DefaultRootObject: string };
+    };
   };
   const paths = dist.Properties.DistributionConfig.CacheBehaviors.map((b) => b.PathPattern).sort();
   assert.deepEqual(paths, ["/.well-known/*", "/api/*", "/rpc/*"]);

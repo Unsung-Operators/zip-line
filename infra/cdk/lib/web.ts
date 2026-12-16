@@ -1,11 +1,11 @@
 import {
-  aws_cloudfront as cloudfront,
-  aws_cloudfront_origins as origins,
-  aws_s3 as s3,
   CfnOutput,
+  aws_cloudfront as cloudfront,
   Duration,
   Fn,
+  aws_cloudfront_origins as origins,
   RemovalPolicy,
+  aws_s3 as s3,
 } from "aws-cdk-lib";
 import { Construct } from "constructs";
 
@@ -72,7 +72,9 @@ export class ZiplineWeb extends Construct {
       priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(this.bucket, {
-          originAccessControlName: `${props.name}-web-oac`,
+          originAccessControl: new cloudfront.S3OriginAccessControl(this, "OriginAccessControl", {
+            originAccessControlName: `${props.name}-web-oac`,
+          }),
         }),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         // Honour the Cache-Control set on each object at upload.
@@ -84,7 +86,12 @@ export class ZiplineWeb extends Construct {
       },
       additionalBehaviors: Object.fromEntries(API_PATHS.map((p) => [p, apiBehavior])),
       errorResponses: [
-        { httpStatus: 403, responseHttpStatus: 404, responsePagePath: "/index.html", ttl: Duration.seconds(10) },
+        {
+          httpStatus: 403,
+          responseHttpStatus: 404,
+          responsePagePath: "/index.html",
+          ttl: Duration.seconds(10),
+        },
       ],
     });
 

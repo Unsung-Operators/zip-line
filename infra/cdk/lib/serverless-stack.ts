@@ -244,7 +244,11 @@ export class ZiplineServerlessStack extends Stack {
     }
 
     if (config.webHosting === "s3") {
-      new ZiplineWeb(this, "Web", { name, account: config.account, httpApiEndpoint: this.httpApi.apiEndpoint });
+      new ZiplineWeb(this, "Web", {
+        name,
+        account: config.account,
+        httpApiEndpoint: this.httpApi.apiEndpoint,
+      });
     }
 
     new CfnOutput(this, "HttpApiUrl", { value: this.httpApi.apiEndpoint });
