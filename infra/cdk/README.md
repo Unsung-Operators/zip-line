@@ -38,9 +38,8 @@ pnpm run synth    # no AWS credentials needed: account and region are fixed, no 
 
 `.github/workflows/zipline-cdk.yml` runs test + synth on PRs and `cdk deploy` on push to `main`,
 using GitHub OIDC to assume `arn:aws:iam::840854325365:role/zipline-nonprod-github-deploy`
-(no stored AWS secrets). The stack uses `CliCredentialsStackSynthesizer`, so no `cdk-*` bootstrap
-roles are needed; the template (over the 51 KB inline limit) is uploaded to
-`zipline-<stage>-cdk-assets-<account>-<region>`, which the workflow creates if missing.
+(no stored AWS secrets). The stack uses the default synthesizer: the deploy role assumes the CDKToolkit
+bootstrap `cdk-*` roles, and CloudFormation runs with the `zipline-nonprod-cfn-exec` policy.
 
 ## Idle cost
 

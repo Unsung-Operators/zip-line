@@ -1,4 +1,4 @@
-import { App, CliCredentialsStackSynthesizer, Tags } from "aws-cdk-lib";
+import { App, Tags } from "aws-cdk-lib";
 import { prefix, readConfig } from "../lib/config.js";
 import { ZiplineServerlessStack } from "../lib/serverless-stack.js";
 
@@ -8,15 +8,8 @@ export function buildApp(env: NodeJS.ProcessEnv = process.env) {
   const stack = new ZiplineServerlessStack(app, `${prefix(config)}-serverless`, {
     stackName: `${prefix(config)}-serverless`,
     env: { account: config.account, region: config.region },
-    // Deploy with the caller's (OIDC) credentials directly: no cdk-* bootstrap roles, whose names
-    // fall outside the zipline-<stage>- prefix the deploy role is scoped to. Inline code only, so
-    // no asset bucket is needed.
-    // The template is over CloudFormation's 51 KB inline limit, so cdk uploads it to this bucket
-    // (created once by hand or by the deploy workflow; see README).
-    synthesizer: new CliCredentialsStackSynthesizer({
-      fileAssetsBucketName: `${prefix(config)}-cdk-assets-${config.account}-${config.region}`,
-      bucketPrefix: "templates/",
-    }),
+    // Default synthesizer: deploys through the CDKToolkit bootstrap (cdk-hnb659fds-*) roles and
+    // asset bucket; the OIDC deploy role may only assume cdk-* roles.
     config,
   });
   Tags.of(app).add("project", "zip-line");

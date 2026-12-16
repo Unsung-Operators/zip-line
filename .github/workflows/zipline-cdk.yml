@@ -65,8 +65,4 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::840854325365:role/zipline-nonprod-github-deploy
           aws-region: ${{ env.AWS_REGION }}
-      - name: Ensure template bucket
-        run: |
-          BUCKET="zipline-${ZIPLINE_STAGE}-cdk-assets-840854325365-${AWS_REGION}"
-          aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null || aws s3api create-bucket --bucket "$BUCKET"
       - run: pnpm run cdk:deploy
