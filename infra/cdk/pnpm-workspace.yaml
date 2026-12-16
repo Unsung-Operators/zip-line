@@ -1,0 +1,5 @@
+# Standalone install: infra/cdk is deliberately outside the root workspace so the
+# monorepo lockfile (and nightly upstream merges) stay untouched.
+packages: []
+allowBuilds:
+  esbuild: true
