@@ -26,25 +26,30 @@ export async function ensureMainTable(client: DynamoDBClient, table: string): Pr
     if ((error as { name?: string }).name !== "ResourceNotFoundException") throw error;
   }
   const schema = MAIN_TABLE_SCHEMA;
-  await client.send(
-    new CreateTableCommand({
-      TableName: table,
-      BillingMode: "PAY_PER_REQUEST",
-      KeySchema: schema.keys.map((key) => ({ AttributeName: key.name, KeyType: key.type })),
-      AttributeDefinitions: schema.attributes.map((attribute) => ({
-        AttributeName: attribute.name,
-        AttributeType: attribute.type,
-      })),
-      GlobalSecondaryIndexes: [
-        {
-          IndexName: schema.index.name,
-          KeySchema: [
-            { AttributeName: schema.index.hash, KeyType: "HASH" },
-            { AttributeName: schema.index.range, KeyType: "RANGE" },
-          ],
-          Projection: { ProjectionType: "ALL" },
-        },
-      ],
-    }),
-  );
+  // Another process may create it between the describe and this call; that is fine.
+  await client
+    .send(
+      new CreateTableCommand({
+        TableName: table,
+        BillingMode: "PAY_PER_REQUEST",
+        KeySchema: schema.keys.map((key) => ({ AttributeName: key.name, KeyType: key.type })),
+        AttributeDefinitions: schema.attributes.map((attribute) => ({
+          AttributeName: attribute.name,
+          AttributeType: attribute.type,
+        })),
+        GlobalSecondaryIndexes: [
+          {
+            IndexName: schema.index.name,
+            KeySchema: [
+              { AttributeName: schema.index.hash, KeyType: "HASH" },
+              { AttributeName: schema.index.range, KeyType: "RANGE" },
+            ],
+            Projection: { ProjectionType: "ALL" },
+          },
+        ],
+      }),
+    )
+    .catch((error: unknown) => {
+      if ((error as { name?: string }).name !== "ResourceInUseException") throw error;
+    });
 }
