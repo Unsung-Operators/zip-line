@@ -1,9 +1,8 @@
 import { ORPCError } from "@orpc/server";
 import type { Actor } from "@rakazo/contracts";
-import type { Dal, ThreadReadStore } from "@rakazo/dal";
+import type { Dal, ThreadReadStore, ThreadUnreadStore } from "@rakazo/dal";
 import { createPostgresThreadReadStore, THREAD_READ_STORE } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
-import { markThreadUnreadFromFor } from "@rakazo/db";
 import type { ThreadTarget } from "./thread-target.js";
 
 /** The read-state store for the backend `DB_BACKEND` selects; Postgres without a DAL. */
@@ -34,12 +33,12 @@ export function markThreadRead(
  * before it, so their next open puts the New divider above that message.
  */
 export async function markThreadUnreadFrom(
-  prisma: PrismaClient,
+  unread: ThreadUnreadStore,
   actor: Actor,
   target: ThreadTarget,
   messageId: string,
 ) {
-  if (!(await markThreadUnreadFromFor(prisma, readerOf(actor, target), messageId))) {
+  if (!(await unread.markUnreadFrom(readerOf(actor, target), messageId))) {
     throw new ORPCError("NOT_FOUND");
   }
 }

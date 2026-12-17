@@ -187,22 +187,6 @@ export async function listOpenSubThreadsForActor(
   return rows.map(toSubThread);
 }
 
-/** When each thread last got a message; a thread with none is absent. */
-export async function subThreadLastActivity(
-  prisma: Pick<PrismaClient, "message">,
-  threadIds: readonly string[],
-): Promise<Map<string, Date>> {
-  const latest = new Map<string, Date>();
-  if (threadIds.length === 0) return latest;
-  const rows = await prisma.message.groupBy({
-    by: ["threadId"],
-    where: { threadId: { in: [...threadIds] } },
-    _max: { createdAt: true },
-  });
-  for (const row of rows) if (row._max.createdAt) latest.set(row.threadId, row._max.createdAt);
-  return latest;
-}
-
 export async function renameSubThread(
   prisma: Pick<PrismaClient, "thread">,
   actor: Scope,
@@ -355,3 +339,12 @@ export async function subThreadRunStates(
   }
   return states;
 }
+
+/** The checks a new or renamed sub-thread's key and title go through, for every backend. */
+export const cleanSubThreadKey = (value: string | undefined) =>
+  cleanText(value, SUB_THREAD_KEY_MAX_LENGTH, "Key");
+export const cleanSubThreadTitle = (value: string | undefined) =>
+  cleanText(value, SUB_THREAD_TITLE_MAX_LENGTH, "Title");
+/** A title for work-opened threads: trimmed and cut to length rather than refused. */
+export const clipSubThreadTitle = (value: string | null | undefined) =>
+  value?.trim().slice(0, SUB_THREAD_TITLE_MAX_LENGTH) || null;

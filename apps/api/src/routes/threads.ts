@@ -67,6 +67,7 @@ import type { UserSendInput } from "../threads/thread-send.js";
 import { sendAsUser } from "../threads/thread-send.js";
 import { threadSnapshot } from "../threads/thread-snapshot.js";
 import { stopThreadRuns } from "../threads/thread-stop.js";
+import { threadUnread } from "../threads/thread-stores.js";
 import { takeoverReleaser } from "../threads/thread-takeover.js";
 import type { ThreadTarget } from "../threads/thread-target.js";
 import { resolveThreadTarget, threadHead } from "../threads/thread-target.js";
@@ -807,7 +808,7 @@ export function threadsRoutes(ctx: RouterContext) {
           allowSubThread: true,
         });
         if (input.messageId) {
-          await markThreadUnreadFrom(deps.prisma, context.actor, target, input.messageId);
+          await markThreadUnreadFrom(threadUnread(deps), context.actor, target, input.messageId);
         } else {
           await setThreadUnreadState(threadReads(deps), context.actor, target, true);
         }

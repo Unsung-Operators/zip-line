@@ -1488,6 +1488,9 @@ importers:
       '@aws-sdk/lib-dynamodb':
         specifier: 3.1164.0
         version: 3.1164.0(@aws-sdk/client-dynamodb@3.1164.0)
+      '@rakazo/core':
+        specifier: workspace:*
+        version: link:../core
       '@rakazo/db':
         specifier: workspace:*
         version: link:../db
