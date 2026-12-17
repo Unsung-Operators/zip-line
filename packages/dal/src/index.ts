@@ -20,6 +20,7 @@ export * from "./runs/index.js";
 export { createDynamoRunLeaseStore } from "./runs/run-lease-store.dynamodb.js";
 export { createPostgresRunLeaseStore } from "./runs/run-lease-store.postgres.js";
 export * from "./spaces/index.js";
+export * from "./tasks/index.js";
 export * from "./threads/index.js";
 export * from "./types.js";
 
