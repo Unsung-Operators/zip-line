@@ -46,7 +46,7 @@ import { useRedrawAtMidnight } from "../chat/use-redraw-at-midnight";
 import { ClosedThreadsHost } from "./closed-threads-dialog";
 import { BotThreads, botRowThreadOpen, ThreadChevron } from "./sidebar-threads";
 import type { sidebarGroupsForSpaces } from "./space-sidebar";
-import { useSidebarThreads } from "./use-sidebar-threads";
+import { sidebarThreadSpaces, useSidebarThreads } from "./use-sidebar-threads";
 
 export function SidebarRoster({
   sidebarGroups,
@@ -109,7 +109,12 @@ export function SidebarRoster({
   mini?: boolean;
 }) {
   useRedrawAtMidnight();
-  const threadsState = useSidebarThreads({ userId: useQueryUserId(), sub, openSpaceChat });
+  const threadsState = useSidebarThreads({
+    userId: useQueryUserId(),
+    spaceIds: sidebarThreadSpaces(sidebarGroups),
+    sub,
+    openSpaceChat,
+  });
   const threads = threadsState.enabled ? threadsState : undefined;
   const { t } = useLingui();
   const userId = useQueryUserId();

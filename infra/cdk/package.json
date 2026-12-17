@@ -1,0 +1,24 @@
+{
+  "name": "@zipline/infra-cdk",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "synth": "cdk synth --quiet",
+    "test": "node --import tsx --test test/*.test.ts",
+    "cdk:deploy": "cdk deploy --require-approval never --all"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "2.279.0",
+    "constructs": "10.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "aws-cdk": "2.1150.0",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3"
+  },
+  "packageManager": "pnpm@12.18.0"
+}

@@ -1,0 +1,68 @@
+name: Zip Line serverless infra (CDK)
+
+on:
+  pull_request:
+    paths:
+      - "infra/cdk/**"
+      - ".github/workflows/zipline-cdk.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/cdk/**"
+      - ".github/workflows/zipline-cdk.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: zipline-cdk-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  ZIPLINE_STAGE: nonprod
+  AWS_REGION: us-east-1
+
+jobs:
+  synth:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/cdk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: infra/cdk/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm run test
+      - run: pnpm run synth
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: infra/cdk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: infra/cdk/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::840854325365:role/zipline-nonprod-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+      - run: pnpm run cdk:deploy

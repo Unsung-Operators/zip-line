@@ -1,0 +1,250 @@
+import type { StackProps } from "aws-cdk-lib";
+import {
+  aws_apigatewayv2 as apigw,
+  CfnOutput,
+  Duration,
+  aws_dynamodb as dynamodb,
+  aws_iam as iam,
+  aws_apigatewayv2_integrations as integrations,
+  aws_lambda as lambda,
+  aws_logs as logs,
+  RemovalPolicy,
+  Stack,
+  aws_s3 as s3,
+  aws_scheduler as scheduler,
+  aws_sns as sns,
+  aws_lambda_event_sources as sources,
+  aws_sqs as sqs,
+  aws_sns_subscriptions as subs,
+} from "aws-cdk-lib";
+import type { Construct } from "constructs";
+import type { ZiplineConfig } from "./config.js";
+import { prefix } from "./config.js";
+import { PLACEHOLDER_HANDLER } from "./placeholder.js";
+
+/** Executor sizes; a run starts small and the bus moves it up a tier when it starts real work (#14, #15). */
+export const SIZE_TIERS = { small: 512, medium: 2048, large: 4096, xlarge: 10240 } as const;
+export type SizeTier = keyof typeof SIZE_TIERS;
+
+/** Async message kinds; each SQS queue takes the kinds it owns via an SNS filter policy. */
+export const QUEUES = {
+  jobs: ["job"],
+  runs: ["run.start", "run.continue"],
+  wakeups: ["wakeup", "timer"],
+  fanout: ["realtime"],
+} as const;
+
+export interface ZiplineServerlessStackProps extends StackProps {
+  config: ZiplineConfig;
+}
+
+/**
+ * The serverless Zip Line stack: no VPC, no NAT, pay-per-request everywhere so an idle
+ * deployment costs about $0. Production (EC2/Docker) is a separate deployment and untouched.
+ */
+export class ZiplineServerlessStack extends Stack {
+  readonly name: string;
+  readonly httpApi: apigw.HttpApi;
+  readonly webSocketStage: apigw.WebSocketStage;
+
+  constructor(scope: Construct, id: string, props: ZiplineServerlessStackProps) {
+    super(scope, id, props);
+    const { config } = props;
+    const name = prefix(config);
+    this.name = name;
+    const retention = config.logRetentionDays as logs.RetentionDays;
+
+    // --- Storage -------------------------------------------------------------------------
+    const table = new dynamodb.TableV2(this, "Main", {
+      tableName: `${name}-main`,
+      partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "sk", type: dynamodb.AttributeType.STRING },
+      billing: dynamodb.Billing.onDemand(),
+      timeToLiveAttribute: "ttl",
+      dynamoStream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES,
+      globalSecondaryIndexes: [
+        {
+          indexName: "gsi1",
+          partitionKey: { name: "gsi1pk", type: dynamodb.AttributeType.STRING },
+          sortKey: { name: "gsi1sk", type: dynamodb.AttributeType.STRING },
+        },
+      ],
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    const connections = new dynamodb.TableV2(this, "Connections", {
+      tableName: `${name}-ws-connections`,
+      partitionKey: { name: "connectionId", type: dynamodb.AttributeType.STRING },
+      billing: dynamodb.Billing.onDemand(),
+      timeToLiveAttribute: "ttl",
+      globalSecondaryIndexes: [
+        {
+          indexName: "byUser",
+          partitionKey: { name: "userId", type: dynamodb.AttributeType.STRING },
+        },
+      ],
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+
+    const bucketDefaults: s3.BucketProps = {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+    };
+    const workspaceCache = new s3.Bucket(this, "WorkspaceCache", {
+      ...bucketDefaults,
+      bucketName: `${name}-workspace-cache-${config.account}`,
+      lifecycleRules: [{ expiration: Duration.days(30) }],
+    });
+    const payloads = new s3.Bucket(this, "Payloads", {
+      ...bucketDefaults,
+      bucketName: `${name}-payloads-${config.account}`,
+      lifecycleRules: [{ expiration: Duration.days(7) }],
+    });
+
+    // --- Bus: SNS topic fanned out to SQS queues, filtered by the `kind` attribute -------------
+    const bus = new sns.Topic(this, "Bus", { topicName: `${name}-bus` });
+    const queues = {} as Record<keyof typeof QUEUES, sqs.Queue>;
+    for (const [key, kinds] of Object.entries(QUEUES) as [
+      keyof typeof QUEUES,
+      readonly string[],
+    ][]) {
+      const dlq = new sqs.Queue(this, `${key}Dlq`, {
+        queueName: `${name}-${key}-dlq`,
+        retentionPeriod: Duration.days(14),
+        enforceSSL: true,
+      });
+      const queue = new sqs.Queue(this, `${key}Queue`, {
+        queueName: `${name}-${key}`,
+        visibilityTimeout: Duration.minutes(16),
+        deadLetterQueue: { queue: dlq, maxReceiveCount: 5 },
+        enforceSSL: true,
+      });
+      bus.addSubscription(
+        new subs.SqsSubscription(queue, {
+          rawMessageDelivery: true,
+          filterPolicy: { kind: sns.SubscriptionFilter.stringFilter({ allowlist: [...kinds] }) },
+        }),
+      );
+      queues[key] = queue;
+    }
+
+    // --- Lambdas (placeholders until #13/#14/#7 ship real code) -------------------------------
+    const fn = (id: string, role: string, memorySize: number, timeout: Duration) => {
+      const functionName = `${name}-${role}`;
+      const logGroup = new logs.LogGroup(this, `${id}Logs`, {
+        logGroupName: `/aws/lambda/${functionName}`,
+        retention,
+        removalPolicy: RemovalPolicy.DESTROY,
+      });
+      return new lambda.Function(this, id, {
+        functionName,
+        runtime: lambda.Runtime.NODEJS_22_X,
+        architecture: lambda.Architecture.ARM_64,
+        handler: "index.handler",
+        code: lambda.Code.fromInline(PLACEHOLDER_HANDLER),
+        memorySize,
+        timeout,
+        logGroup,
+        environment: {
+          ZIPLINE_ROLE: role,
+          ZIPLINE_STAGE: config.stage,
+          ZIPLINE_TABLE: table.tableName,
+          ZIPLINE_BUS_TOPIC_ARN: bus.topicArn,
+          ZIPLINE_PAYLOAD_BUCKET: payloads.bucketName,
+        },
+      });
+    };
+
+    const api = fn("Api", "api", 1024, Duration.seconds(29));
+    table.grantReadWriteData(api);
+    bus.grantPublish(api);
+    payloads.grantReadWrite(api);
+
+    const socket = fn("Socket", "socket", 256, Duration.seconds(10));
+    connections.grantReadWriteData(socket);
+    table.grantReadData(socket);
+
+    const executors = {} as Record<SizeTier, lambda.Function>;
+    for (const [tier, memory] of Object.entries(SIZE_TIERS) as [SizeTier, number][]) {
+      const exec = fn(`Executor${tier}`, `executor-${tier}`, memory, Duration.minutes(15));
+      table.grantReadWriteData(exec);
+      connections.grantReadData(exec);
+      bus.grantPublish(exec);
+      workspaceCache.grantReadWrite(exec);
+      payloads.grantReadWrite(exec);
+      executors[tier] = exec;
+    }
+    // Runs start on the small tier; continuation/upsize republishes with a size attribute (#15).
+    executors.small.addEventSource(
+      new sources.SqsEventSource(queues.runs, { batchSize: 1, reportBatchItemFailures: true }),
+    );
+
+    const worker = fn("Worker", "worker", 512, Duration.minutes(5));
+    table.grantReadWriteData(worker);
+    bus.grantPublish(worker);
+    for (const key of ["jobs", "wakeups", "fanout"] as const) {
+      worker.addEventSource(
+        new sources.SqsEventSource(queues[key], { batchSize: 10, reportBatchItemFailures: true }),
+      );
+    }
+    connections.grantReadWriteData(worker);
+
+    // --- APIs -------------------------------------------------------------------------------
+    this.httpApi = new apigw.HttpApi(this, "HttpApi", {
+      apiName: `${name}-http`,
+      defaultIntegration: new integrations.HttpLambdaIntegration("ApiIntegration", api),
+    });
+
+    const wsIntegration = new integrations.WebSocketLambdaIntegration("SocketIntegration", socket);
+    const webSocketApi = new apigw.WebSocketApi(this, "WebSocketApi", {
+      apiName: `${name}-ws`,
+      connectRouteOptions: { integration: wsIntegration },
+      disconnectRouteOptions: { integration: wsIntegration },
+      defaultRouteOptions: { integration: wsIntegration },
+    });
+    this.webSocketStage = new apigw.WebSocketStage(this, "WebSocketStage", {
+      webSocketApi,
+      stageName: config.stage,
+      autoDeploy: true,
+    });
+    for (const f of [worker, socket, ...Object.values(executors)]) {
+      webSocketApi.grantManageConnections(f);
+    }
+
+    // --- Routines: EventBridge Scheduler one-shots (#8) ---------------------------------------
+    const scheduleGroup = new scheduler.CfnScheduleGroup(this, "ScheduleGroup", {
+      name: `${name}-routines`,
+    });
+    const schedulerRole = new iam.Role(this, "SchedulerRole", {
+      roleName: `${name}-scheduler`,
+      assumedBy: new iam.ServicePrincipal("scheduler.amazonaws.com", {
+        conditions: { StringEquals: { "aws:SourceAccount": config.account } },
+      }),
+    });
+    bus.grantPublish(schedulerRole);
+    for (const f of [api, worker]) {
+      f.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: [
+            "scheduler:CreateSchedule",
+            "scheduler:UpdateSchedule",
+            "scheduler:DeleteSchedule",
+            "scheduler:GetSchedule",
+          ],
+          resources: [
+            `arn:aws:scheduler:${config.region}:${config.account}:schedule/${scheduleGroup.name}/*`,
+          ],
+        }),
+      );
+      f.addToRolePolicy(
+        new iam.PolicyStatement({ actions: ["iam:PassRole"], resources: [schedulerRole.roleArn] }),
+      );
+    }
+
+    new CfnOutput(this, "HttpApiUrl", { value: this.httpApi.apiEndpoint });
+    new CfnOutput(this, "WebSocketUrl", { value: this.webSocketStage.url });
+    new CfnOutput(this, "BusTopicArn", { value: bus.topicArn });
+    new CfnOutput(this, "TableName", { value: table.tableName });
+  }
+}
