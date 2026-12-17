@@ -32,6 +32,7 @@ import {
   WakeLatch,
 } from "@rakazo/core";
 import { parseScreenLeaseId, screenLeaseId } from "@rakazo/core/node/screen-lease";
+import { createPostgresComputerRunStore } from "@rakazo/dal";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   computerLeaseTopic,
@@ -40,8 +41,6 @@ import {
   isUniqueViolation,
   parseComputerMode,
   planComputerStart,
-  recordComputerRunEnd,
-  recordComputerRunStart,
   runsOnComputer,
   spaceTakesWork,
   withTransactionRetry,
@@ -322,7 +321,7 @@ export async function provisionComputer(
         data: { updatedAt: new Date(), runningSince },
       });
       if (retained.count !== 1) throw busy("running_claim_lost");
-      await recordComputerRunStart(deps.prisma, existing, runningSince);
+      await createPostgresComputerRunStore(deps.prisma).recordStart(existing, runningSince);
       const damaged = await (async () => {
         await prepare(ref);
         await ensureComputerWorkspaceLayout(
@@ -716,8 +715,7 @@ export async function provisionComputer(
     }
     // A computer we believed running that the provider had to resume or replace was stopped
     // or lost at the provider without us.
-    await recordComputerRunStart(
-      deps.prisma,
+    await createPostgresComputerRunStore(deps.prisma).recordStart(
       {
         ...existing,
         ...sizing,
@@ -1678,7 +1676,7 @@ export async function replaceComputer(
       },
     });
     if (stopped.count !== 1) throw new ComputerBusyError();
-    await recordComputerRunEnd(deps.prisma, existing, "replaced");
+    await createPostgresComputerRunStore(deps.prisma).recordEnd(existing, "replaced");
     await endTeachingWithLease(deps, existing.spaceId, existing.controlLeaseId);
     return provisionComputer(deps, computerId, context, controlHolder, onProgress);
   } catch (error) {

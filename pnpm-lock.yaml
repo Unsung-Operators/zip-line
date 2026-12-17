@@ -1116,6 +1116,9 @@ importers:
       '@rakazo/core':
         specifier: workspace:*
         version: link:../core
+      '@rakazo/dal':
+        specifier: workspace:*
+        version: link:../dal
       '@rakazo/db':
         specifier: workspace:*
         version: link:../db
@@ -1494,6 +1497,9 @@ importers:
       '@rakazo/db':
         specifier: workspace:*
         version: link:../db
+      '@rakazo/logging':
+        specifier: workspace:*
+        version: link:../logging
     devDependencies:
       typescript:
         specifier: 7.0.2

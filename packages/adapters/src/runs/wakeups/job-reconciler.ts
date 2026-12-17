@@ -2,8 +2,9 @@ import { setImmediate } from "node:timers/promises";
 import type { JobPublisher, NotificationProvider } from "@rakazo/adapter-kit";
 import { routineWakeupJob, runContinueJob } from "@rakazo/adapter-kit";
 import { BACKGROUND_HELPER_TRIGGER, stuckWorkStatusMessages } from "@rakazo/core";
+import { createPostgresComputerRunStore } from "@rakazo/dal";
 import type { DatabaseOutage, Pool, PrismaClient, ThreadEvents } from "@rakazo/db";
-import { databaseOutage, reconcileComputerRuns, storedMessageBlocks } from "@rakazo/db";
+import { databaseOutage, storedMessageBlocks } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { PoolClient } from "pg";
 import { reconcileCallRequests } from "../../calls/call-request.js";
@@ -204,7 +205,7 @@ export function createJobReconciler(
       startHousekeeping();
       const auxiliary = await Promise.allSettled([
         reconcileCallRequests(deps),
-        reconcileComputerRuns(deps.prisma),
+        createPostgresComputerRunStore(deps.prisma).reconcile(),
       ]);
       for (const result of auxiliary) {
         if (result.status === "rejected") report("auxiliary reconciliation", result.reason);

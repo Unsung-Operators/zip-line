@@ -2,6 +2,7 @@ import type { AgentHomeStore, SandboxProvider } from "@rakazo/adapter-kit";
 import { createAdapterContext } from "@rakazo/adapter-kit";
 import type { Actor, Bot, ComputerMode } from "@rakazo/contracts";
 import { ACTIVE_RUN_STATUSES, ClientError, computerUsingRuns, stoppedComputer } from "@rakazo/core";
+import { createPostgresComputerRunStore } from "@rakazo/dal";
 import type { createRepos, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   assertCanChangeBot,
@@ -10,7 +11,6 @@ import {
   hasActiveComputerControl,
   IsolationError,
   isRecordNotFound,
-  recordComputerRunEnd,
 } from "@rakazo/db";
 import { toComputerRef } from "./computer-lifecycle.js";
 import { checkpointAndStopComputer } from "./computer-workspace.js";
@@ -75,7 +75,7 @@ export async function switchBotComputer(
         where: { id: bot.computer.id },
         data: stoppedComputer({ machine: "kept", control: "release" }),
       });
-      await recordComputerRunEnd(deps.prisma, bot.computer, "stopped");
+      await createPostgresComputerRunStore(deps.prisma).recordEnd(bot.computer, "stopped");
       await endTeachingWithLease(deps, actor.spaceId, bot.computer.controlLeaseId);
     }
     return { bot: await deps.repos.setBotComputer(actor, bot.id, mode), switched: true };

@@ -15,6 +15,7 @@ import type {
   WorkspaceDirectoryRequest,
   WorkspaceExportLimits,
 } from "@rakazo/adapter-kit";
+import { createPostgresComputerRunStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import { runAsSystem } from "@rakazo/db";
 import { credentialDigest } from "../../secrets/credential-digest.js";
@@ -202,12 +203,7 @@ export async function computerCreatedOnOwnConnection(
     });
     if (!row) return undefined;
     if (row.providerRef === computer.providerRef) return row.ownConnection;
-    const run = await prisma.computerRun.findFirst({
-      where: { computerId: row.id, providerRef: computer.providerRef },
-      orderBy: { startedAt: "desc" },
-      select: { ownConnection: true },
-    });
-    return run?.ownConnection;
+    return createPostgresComputerRunStore(prisma).ownConnectionOf(row.id, computer.providerRef);
   });
 }
 export async function refreshComputerProvider(sandbox: SandboxProvider) {
