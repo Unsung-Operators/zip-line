@@ -148,3 +148,31 @@ it("orders the sidebar alphabetically after the running threads", () => {
   ]);
   expect(ordered.map((item) => item.threadId)).toEqual(["r", "a", "c", "u"]);
 });
+
+it("lists open threads of bots in every sidebar space and remembers each thread's space", async () => {
+  const { groupOpenThreads, sidebarThreadSpaces } = await import("./use-sidebar-threads");
+  expect(
+    sidebarThreadSpaces([
+      { spaceId: "personal", bots: [{ kind: "bot" }] },
+      { spaceId: "dev", bots: [{ kind: "group" }, { kind: "bot" }] },
+      { spaceId: "dev", bots: [{ kind: "bot" }] },
+      { spaceId: "empty", bots: [] },
+      { spaceId: null, bots: [{ kind: "bot" }] },
+    ]),
+  ).toEqual(["personal", "dev"]);
+  const { byBot, spaceOf } = groupOpenThreads([
+    { spaceId: "personal", threads: [thread("a", { botId: "p" })] },
+    {
+      spaceId: "dev",
+      threads: [
+        thread("b", { botId: "d" }),
+        thread("c", { botId: "d", closedAt: "2026-01-02T00:00:00.000Z" }),
+      ],
+    },
+    { spaceId: "other", threads: undefined },
+  ]);
+  expect(byBot.get("p")?.map((t) => t.threadId)).toEqual(["a"]);
+  expect(byBot.get("d")?.map((t) => t.threadId)).toEqual(["b"]);
+  expect(spaceOf.get("b")).toBe("dev");
+  expect(spaceOf.has("c")).toBe(false);
+});
