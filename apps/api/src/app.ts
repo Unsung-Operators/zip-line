@@ -74,7 +74,6 @@ import { createAuth, emailCopyAvailable, isBlockedAuthPath } from "@rakazo/auth"
 import type { ModelCredential } from "@rakazo/contracts";
 import { isLocalhostOrLoopbackIp, SERVER_BUILD_HEADER } from "@rakazo/contracts";
 import { encryptionKeyWarning } from "@rakazo/core/node/secrets-guard";
-import { createDalFromEnv } from "@rakazo/dal";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import {
   configureProviderTransactionPool,
@@ -722,7 +721,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     paymentWallet,
     codexCatalog,
     prisma,
-    dal: await createDalFromEnv({ db: prisma }),
+    dal: await import("@rakazo/dal").then((dal) => dal.createDalFromEnv({ db: prisma })),
     notifications,
     pushTokens,
     workActivities,
