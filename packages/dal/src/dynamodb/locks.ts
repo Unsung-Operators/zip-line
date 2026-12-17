@@ -62,7 +62,11 @@ export function createDynamoLocks(handle: DynamoHandle, clock: () => number = Da
     });
   };
   const release = (name: string, fence: number) =>
-    update(name, "SET #e = :zero", "#f = :fence", { ":fence": fence, ":zero": 0 });
+    update(name, "SET #e = :zero, #t = :ttl", "#f = :fence", {
+      ":fence": fence,
+      ":zero": 0,
+      ":ttl": Math.ceil(clock() / 1000) + 86_400,
+    });
 
   return {
     async withLock<T>(
