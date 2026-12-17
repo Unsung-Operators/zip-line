@@ -11,6 +11,7 @@ import {
   peerReceiptHasFiles,
 } from "@rakazo/core";
 import { messageReplyPreview } from "@rakazo/core/message-quote";
+import { createPostgresThreadHistoryStore } from "@rakazo/dal";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import { loadMessageAuthors, storedMessageBlocks, storedReplyQuotes } from "@rakazo/db";
 
@@ -33,33 +34,23 @@ export async function loadMessagePage(
   includePeerRuns = false,
   includePeerReceipts = false,
 ): Promise<ThreadMessagePage> {
+  const history = createPostgresThreadHistoryStore(prisma);
+  // The Space only scopes keys on backends that need it; Postgres finds the chat by id.
+  const thread = { threadId, spaceId: "" };
   if (around) {
     let targetSeq = around.seq;
     if (targetSeq === undefined && around.messageId) {
-      const row = await prisma.message.findFirst({
-        where: { id: around.messageId, threadId },
-        select: { seq: true },
-      });
-      targetSeq = row?.seq;
+      targetSeq = await history.seqOf(thread, around.messageId);
     }
     if (targetSeq !== undefined) {
       const half = Math.floor(pageSize / 2);
       const minSeq = Math.max(0, targetSeq - half);
       const maxSeq = targetSeq + half;
-      const rows = await prisma.message.findMany({
-        where: { threadId, seq: { gte: minSeq, lte: maxSeq } },
-        orderBy: { seq: "asc" },
-        take: pageSize,
-      });
+      const rows = await history.window(thread, { minSeq, maxSeq, limit: pageSize });
       const truncated = rows.length >= pageSize;
       const coveredThroughSeq = truncated ? (rows[rows.length - 1]?.seq ?? maxSeq) : maxSeq;
       const first = rows[0];
-      const older = first
-        ? await prisma.message.findFirst({
-            where: { threadId, seq: { lt: first.seq } },
-            select: { id: true },
-          })
-        : null;
+      const older = first ? await history.hasOlder(thread, first.seq) : false;
       // Peer activity stays out of the normal transcript (including the
       // around target). Full peer history belongs in the bot-messages overlay
       // (includePeerRuns).
@@ -77,14 +68,7 @@ export async function loadMessagePage(
   const carriedReceipts: MessageRow[] = [];
   while (true) {
     const remaining = pageSize - carriedReceipts.length;
-    const rows = await prisma.message.findMany({
-      where: {
-        threadId,
-        ...(cursor === undefined ? {} : { seq: { lt: cursor } }),
-      },
-      orderBy: { seq: "desc" },
-      take: pageSize + 1,
-    });
+    const rows = await history.pageBefore(thread, { before: cursor, take: pageSize + 1 });
     const hasOlder = rows.length > pageSize;
     const pageRows = rows.slice(0, pageSize).reverse();
     const visibleRows = includePeerRuns ? pageRows : await withoutPeerRunMessages(prisma, pageRows);

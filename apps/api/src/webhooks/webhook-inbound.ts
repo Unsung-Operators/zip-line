@@ -21,12 +21,11 @@ import type { Prisma, PrismaClient, SendUserMessageInput } from "@rakazo/db";
 import {
   accountDeactivated,
   ChatMovedError,
-  closeSubThreadForWork,
   isPrivateBot,
-  openSubThreadForWork,
   SpaceDeletionInProgressError,
 } from "@rakazo/db";
 import type { Context } from "hono";
+import { subThreadStore } from "../threads/thread-stores.js";
 import type { WebhookThreadDirective } from "./webhook-thread.js";
 import { assertDirectedThread, WebhookThreadError } from "./webhook-thread.js";
 
@@ -450,7 +449,7 @@ export async function deliverWebhookEvent(
       });
       if (landed) return null;
     }
-    const opened = await openSubThreadForWork(deps.prisma, {
+    const opened = await subThreadStore({ prisma: deps.prisma }).openForWork({
       spaceId: owner.spaceId,
       userId: owner.userId,
       parentThreadId: threadId,
@@ -478,7 +477,7 @@ export async function deliverWebhookEvent(
       runThreadId = directive.id;
     } else {
       runThreadId = (
-        await openSubThreadForWork(deps.prisma, {
+        await subThreadStore({ prisma: deps.prisma }).openForWork({
           spaceId: owner.spaceId,
           userId: owner.userId,
           parentThreadId: threadId,
@@ -490,7 +489,7 @@ export async function deliverWebhookEvent(
     const sent = await sendTo(runThreadId, threadId, routines, input.idempotencyKey);
     // Closing hides the thread from the default list; a later event on it reopens it.
     if (directive.close && runThreadId !== threadId)
-      await closeSubThreadForWork(deps.prisma, {
+      await subThreadStore({ prisma: deps.prisma }).closeForWork({
         spaceId: owner.spaceId,
         threadId: runThreadId,
       });

@@ -17,6 +17,7 @@
   "dependencies": {
     "@aws-sdk/client-dynamodb": "3.1164.0",
     "@aws-sdk/lib-dynamodb": "3.1164.0",
+    "@rakazo/core": "workspace:*",
     "@rakazo/db": "workspace:*"
   },
   "devDependencies": {
