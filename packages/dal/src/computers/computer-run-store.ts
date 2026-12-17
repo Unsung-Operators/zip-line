@@ -52,7 +52,7 @@ export type ComputerRunSubject = {
   readonly ownConnection?: boolean;
 };
 
-export type ComputerRunStretch = { readonly id: string; readonly runningSince?: Date | null };
+type ComputerRunStretch = { readonly id: string; readonly runningSince?: Date | null };
 
 export interface ComputerRunStore {
   /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ComputerRunStore, ComputerRunSubject } from "../computers/computer-run-store.js";
 
-export type ComputerRunFixture = {
+type ComputerRunFixture = {
   store: ComputerRunStore;
   /** A computer the backend can attribute runs to (Postgres needs real space and user rows). */
   newComputer: (
@@ -148,7 +148,7 @@ export function describeComputerRunContract(
         await setComputer(gone.id, "deleted");
         await setComputer(idle.id, { state: "suspended", runningSince: null });
         await setComputer(missing.id, { state: "running", runningSince: running });
-        await setComputer(computer.id, { state: "stopped", runningSince: null });
+        await setComputer(computer.id, { state: "suspended", runningSince: null });
 
         await store.reconcile(at(3_600_000));
 
