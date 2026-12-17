@@ -1,3 +1,4 @@
+import type { BatchGetCommandOutput } from "@aws-sdk/lib-dynamodb";
 import { resolveMarkReadAdvance } from "@rakazo/db";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { childSortKey, SELF_SORT_KEY, tenantKey } from "../dynamodb/keys.js";
@@ -177,7 +178,7 @@ export function createDynamoThreadReadStore(handle: DynamoHandle): ThreadReadSto
           readKey({ ...thread, userId }),
         );
         while (keys && keys.length > 0) {
-          const result = await handle.doc.send(
+          const result: BatchGetCommandOutput = await handle.doc.send(
             new BatchGetCommand({
               RequestItems: { [handle.table]: { Keys: keys, ConsistentRead: true } },
             }),
