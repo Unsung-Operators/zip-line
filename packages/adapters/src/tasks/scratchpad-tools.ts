@@ -1,3 +1,5 @@
+import type { ScratchpadScope, ScratchpadStore } from "@rakazo/dal";
+import { createPostgresScratchpadStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 
 export const SCRATCHPAD_STATUSES = ["open", "parked", "done"] as const;
@@ -10,7 +12,21 @@ export const SCRATCHPAD_NOTES_MAX_LENGTH = 4_000;
 
 export type ScratchpadToolDeps = {
   prisma: PrismaClient;
+  /** Defaults to the Postgres store on `prisma`; DB_BACKEND=dynamodb callers pass the DAL's. */
+  store?: ScratchpadStore;
 };
+
+export function scratchpadStoreOf(deps: ScratchpadToolDeps): ScratchpadStore {
+  return deps.store ?? createPostgresScratchpadStore(deps.prisma);
+}
+
+function scopeOf(input: {
+  spaceId: string;
+  botId: string;
+  memberUserId?: string | null;
+}): ScratchpadScope {
+  return { spaceId: input.spaceId, botId: input.botId, memberUserId: input.memberUserId ?? null };
+}
 
 export type ScratchpadRow = {
   id: string;
@@ -53,20 +69,12 @@ export async function listScratchpadItems(
     includeDone?: boolean;
   },
 ) {
-  const statusFilter = input.status
-    ? { status: input.status }
+  const statuses = input.status
+    ? [input.status]
     : input.includeDone
-      ? {}
-      : { status: { in: OPEN_SCRATCHPAD_STATUSES } };
-  const rows = await deps.prisma.scratchpadItem.findMany({
-    where: {
-      spaceId: input.spaceId,
-      botId: input.botId,
-      memberUserId: input.memberUserId ?? null,
-      ...statusFilter,
-    },
-    orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
-  });
+      ? undefined
+      : OPEN_SCRATCHPAD_STATUSES;
+  const rows = await scratchpadStoreOf(deps).list(scopeOf(input), { statuses });
   return rows.map(mapScratchpadItem);
 }
 
@@ -99,31 +107,13 @@ export async function addScratchpadItemFromTool(
     status = input.status;
   }
 
-  const row = await deps.prisma.scratchpadItem.create({
-    data: {
-      spaceId: input.spaceId,
-      botId: input.botId,
-      userId: input.userId,
-      memberUserId: input.memberUserId ?? null,
-      title,
-      status,
-      notes,
-    },
+  const row = await scratchpadStoreOf(deps).create(scopeOf(input), {
+    userId: input.userId,
+    title,
+    status,
+    notes,
   });
   return { item: mapScratchpadItem(row) };
-}
-
-/** Items are the bot's, shared by every member of its space, except a private chat's own. */
-function scratchpadItemScope(
-  input: { spaceId: string; botId: string; memberUserId?: string | null },
-  id: string,
-) {
-  return {
-    id,
-    spaceId: input.spaceId,
-    botId: input.botId,
-    memberUserId: input.memberUserId ?? null,
-  };
 }
 
 export async function updateScratchpadItemFromTool(
@@ -143,9 +133,9 @@ export async function updateScratchpadItemFromTool(
   const itemId = input.itemId.trim();
   if (!itemId) return { error: "itemId is required." };
 
-  const existing = await deps.prisma.scratchpadItem.findFirst({
-    where: scratchpadItemScope(input, itemId),
-  });
+  const store = scratchpadStoreOf(deps);
+  const scope = scopeOf(input);
+  const existing = await store.get(scope, itemId);
   if (!existing) return { error: "Scratchpad item not found." };
 
   const data: { title?: string; status?: string; notes?: string } = {};
@@ -173,10 +163,7 @@ export async function updateScratchpadItemFromTool(
   }
 
   // The scope is part of the write, so the item cannot change hands between the read and it.
-  const [row] = await deps.prisma.scratchpadItem.updateManyAndReturn({
-    where: scratchpadItemScope(input, existing.id),
-    data,
-  });
+  const row = await store.update(scope, existing.id, data);
   if (!row) return { error: "Scratchpad item not found." };
   return { item: mapScratchpadItem(row) };
 }
@@ -212,15 +199,8 @@ export async function removeScratchpadItemFromTool(
   const itemId = input.itemId.trim();
   if (!itemId) return { error: "itemId is required." };
 
-  const existing = await deps.prisma.scratchpadItem.findFirst({
-    where: scratchpadItemScope(input, itemId),
-  });
+  const existing = await scratchpadStoreOf(deps).remove(scopeOf(input), itemId);
   if (!existing) return { error: "Scratchpad item not found." };
-
-  const { count } = await deps.prisma.scratchpadItem.deleteMany({
-    where: scratchpadItemScope(input, existing.id),
-  });
-  if (count === 0) return { error: "Scratchpad item not found." };
   return { ok: true as const, itemId: existing.id, title: existing.title };
 }
 

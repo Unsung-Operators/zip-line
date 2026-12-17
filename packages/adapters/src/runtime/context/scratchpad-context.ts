@@ -1,7 +1,7 @@
 import { byteLength, escapePromptData, truncateUtf8 } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import type { ScratchpadToolDeps } from "../../tasks/scratchpad-tools.js";
-import { listScratchpadItems } from "../../tasks/scratchpad-tools.js";
+import { listScratchpadItems, scratchpadStoreOf } from "../../tasks/scratchpad-tools.js";
 import {
   SCRATCHPAD_CLOSING,
   SCRATCHPAD_CUT_HINT,
@@ -23,14 +23,14 @@ export async function loadAgentScratchpadContext(
   // Parked work is set aside: it is counted here and read on demand, so it never crowds out open work.
   const [items, parked] = await Promise.all([
     listScratchpadItems(deps, { ...input, status: "open" }),
-    deps.prisma.scratchpadItem.count({
-      where: {
+    scratchpadStoreOf(deps).count(
+      {
         spaceId: input.spaceId,
         botId: input.botId,
         memberUserId: input.memberUserId ?? null,
-        status: "parked",
       },
-    }),
+      "parked",
+    ),
   ]);
   if (items.length === 0 && parked === 0) return undefined;
 

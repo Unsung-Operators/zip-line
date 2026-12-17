@@ -10,11 +10,11 @@ import { AttachmentValidationError, ClientError } from "@rakazo/core";
 import {
   IsolationError,
   LISTED_ARTIFACT,
-  MEDIA_OPERATION_KINDS,
   memberVisibleWhere,
   readUsageBreakdown,
 } from "@rakazo/db";
 import { requireIdentityConfirmation } from "../auth/identity-confirmation.js";
+import { presentUsageSummary, usageStore } from "../billing/usage-summary.js";
 import { exportBotManifest } from "../bots/bot-export.js";
 import { markUpArtifact } from "../content/artifact-markup.js";
 import {
@@ -135,15 +135,14 @@ export function contentRoutes(ctx: RouterContext) {
     },
     usage: {
       list: authed.usage.list.handler(async ({ context }) => {
-        const rows = await deps.prisma.usageRecord.findMany({
-          where: {
+        const rows = await usageStore(deps).listRecent(
+          {
             spaceId: context.actor.spaceId,
             userId: context.actor.userId,
             fundingSource: "customer",
           },
-          orderBy: { createdAt: "desc" },
-          take: 100,
-        });
+          100,
+        );
         return rows.map((row) => ({
           id: row.id,
           botId: row.botId,
@@ -185,85 +184,15 @@ export function contentRoutes(ctx: RouterContext) {
             : undefined,
         ),
       ),
-      summary: authed.usage.summary.handler(async ({ context }) => {
-        const where = {
-          spaceId: context.actor.spaceId,
-          userId: context.actor.userId,
-          fundingSource: "customer",
-        };
-        const sums = {
-          inputTokens: true,
-          outputTokens: true,
-          totalTokens: true,
-          costUsd: true,
-        } as const;
-        const counts = { _all: true, ...sums } as const;
-        const [result, modelGroups, runGroups, mediaGroups] = await Promise.all([
-          deps.prisma.usageRecord.aggregate({ where, _sum: sums, _count: counts }),
-          deps.prisma.usageRecord.groupBy({
-            by: ["provider", "model"],
-            where,
-            _sum: sums,
-            _count: counts,
+      summary: authed.usage.summary.handler(async ({ context }) =>
+        presentUsageSummary(
+          await usageStore(deps).summarize({
+            spaceId: context.actor.spaceId,
+            userId: context.actor.userId,
+            fundingSource: "customer",
           }),
-          deps.prisma.usageRecord.groupBy({ by: ["runId", "parentRunId"], where }),
-          deps.prisma.usageRecord.groupBy({
-            by: ["provider", "model"],
-            where: { ...where, operationKind: { in: MEDIA_OPERATION_KINDS } },
-            _count: { _all: true, costUsd: true },
-          }),
-        ]);
-        // Media counts no tokens, and one without a known cost leaves the cost total to the others.
-        const mediaCalls = (group?: { provider: string; model: string }) =>
-          mediaGroups
-            .filter(
-              (row) => !group || (row.provider === group.provider && row.model === group.model),
-            )
-            .reduce(
-              (total, row) => ({
-                all: total.all + row._count._all,
-                unpriced: total.unpriced + row._count._all - row._count.costUsd,
-              }),
-              { all: 0, unpriced: 0 },
-            );
-        const runs = new Set(runGroups.map((row) => row.parentRunId ?? row.runId).filter(Boolean))
-          .size;
-        // A total that skips rows without a count would understate spend, so it reads as unknown.
-        const completeSums = (
-          group: {
-            _sum: Record<keyof typeof sums, number | null>;
-            _count: Record<keyof typeof counts, number>;
-          },
-          media: { all: number; unpriced: number },
-        ) => {
-          // A measured field with nothing in it is a group of media only, which has no such figure.
-          const complete = (field: keyof typeof sums) =>
-            group._count[field] + (field === "costUsd" ? media.unpriced : media.all) ===
-            group._count._all
-              ? (group._sum[field] ?? (group._count._all ? null : 0))
-              : null;
-          return {
-            inputTokens: complete("inputTokens"),
-            outputTokens: complete("outputTokens"),
-            totalTokens: complete("totalTokens"),
-            costUsd: complete("costUsd"),
-            modelCalls: group._count._all,
-          };
-        };
-        return {
-          ...completeSums(result, mediaCalls()),
-          runs,
-          models: modelGroups
-            .map((group) => ({
-              provider: group.provider,
-              model: group.model,
-              ...completeSums(group, mediaCalls(group)),
-            }))
-            .sort(
-              (a, b) => (b.totalTokens ?? 0) - (a.totalTokens ?? 0) || b.modelCalls - a.modelCalls,
-            ),
-        };
-      }),
+        ),
+      ),
       breakdown: authed.usage.breakdown.handler(({ context, input }) =>
         readUsageBreakdown(deps.prisma, context.actor, input),
       ),
