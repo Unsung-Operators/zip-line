@@ -1,4 +1,3 @@
-import { ClientError } from "@rakazo/core";
 import {
   archiveCollection,
   archiveCollectionRecord,
@@ -11,17 +10,14 @@ import {
   saveCollectionRecord,
   updateCollection,
 } from "@rakazo/db";
+import { requireSpaceMember, spaceMemberships } from "../spaces/space-membership.js";
 import type { RouterContext } from "./context.js";
 
 export function collectionsRoutes(ctx: RouterContext) {
   const { deps, collectionsEnabled } = ctx;
 
   async function requireMember(spaceId: string, userId: string) {
-    const member = await deps.prisma.spaceMember.findUnique({
-      where: { spaceId_userId: { spaceId, userId } },
-      select: { userId: true },
-    });
-    if (!member) throw new ClientError("FORBIDDEN", "Not a member of this Space");
+    await requireSpaceMember(spaceMemberships(deps), { spaceId, userId });
   }
 
   return {
