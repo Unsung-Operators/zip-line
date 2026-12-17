@@ -4,24 +4,24 @@ The 182 Prisma models grouped by the `packages/db/src` area whose code reads or 
 
 Conversion order: fewest raw SQL and Postgres-only features first, which also tracks least upstream churn (small, self-contained areas), then the entangled ones (runs, threads, spaces) last. The `no-direct-prisma` check (scripts/checks) lists the application files that still call Prisma directly; each area conversion shrinks that baseline.
 
-| Order | Area | Files | Models | Raw SQL | Postgres-only features |
-|---|---|---|---|---|---|
-| 1 | root | 1 | 0 | 0 | row-level security |
-| 2 | messaging | 2 | 9 | 2 | advisory locks |
-| 3 | models | 3 | 6 | 1 | FOR UPDATE / SKIP LOCKED, row-level security |
-| 4 | pages | 3 | 5 | 1 | FOR UPDATE / SKIP LOCKED, row-level security |
-| 5 | artifacts | 6 | 15 | 4 | FOR UPDATE / SKIP LOCKED, advisory locks |
-| 6 | history | 5 | 9 | 4 | full-text / trigram, jsonb operators, row-level security |
-| 7 | account | 9 | 34 | 3 | FOR UPDATE / SKIP LOCKED, row-level security |
-| 8 | encryption | 5 | 5 | 6 | FOR UPDATE / SKIP LOCKED, jsonb operators, row-level security |
-| 9 | speech | 1 | 2 | 6 | FOR UPDATE / SKIP LOCKED, advisory locks, jsonb operators, row-level security |
-| 10 | computers | 2 | 5 | 15 | advisory locks, row-level security |
-| 11 | runs | 11 | 9 | 10 | FOR UPDATE / SKIP LOCKED, row-level security, window/aggregate SQL |
-| 12 | database | 12 | 3 | 14 | row-level security |
-| 13 | threads | 17 | 16 | 23 | FOR UPDATE / SKIP LOCKED, jsonb operators, row-level security |
-| 14 | bots | 16 | 23 | 22 | FOR UPDATE / SKIP LOCKED, advisory locks, jsonb operators, row-level security |
-| 15 | billing | 12 | 22 | 31 | FOR UPDATE / SKIP LOCKED, advisory locks, row-level security, window/aggregate SQL |
-| 16 | spaces | 17 | 52 | 38 | FOR UPDATE / SKIP LOCKED, advisory locks, row-level security |
+| Order | Area       | Files | Models | Raw SQL | Postgres-only features                                                             |
+| ----- | ---------- | ----- | ------ | ------- | ---------------------------------------------------------------------------------- |
+| 1     | root       | 1     | 0      | 0       | row-level security                                                                 |
+| 2     | messaging  | 2     | 9      | 2       | advisory locks                                                                     |
+| 3     | models     | 3     | 6      | 1       | FOR UPDATE / SKIP LOCKED, row-level security                                       |
+| 4     | pages      | 3     | 5      | 1       | FOR UPDATE / SKIP LOCKED, row-level security                                       |
+| 5     | artifacts  | 6     | 15     | 4       | FOR UPDATE / SKIP LOCKED, advisory locks                                           |
+| 6     | history    | 5     | 9      | 4       | full-text / trigram, jsonb operators, row-level security                           |
+| 7     | account    | 9     | 34     | 3       | FOR UPDATE / SKIP LOCKED, row-level security                                       |
+| 8     | encryption | 5     | 5      | 6       | FOR UPDATE / SKIP LOCKED, jsonb operators, row-level security                      |
+| 9     | speech     | 1     | 2      | 6       | FOR UPDATE / SKIP LOCKED, advisory locks, jsonb operators, row-level security      |
+| 10    | computers  | 2     | 5      | 15      | advisory locks, row-level security                                                 |
+| 11    | runs       | 11    | 9      | 10      | FOR UPDATE / SKIP LOCKED, row-level security, window/aggregate SQL                 |
+| 12    | database   | 12    | 3      | 14      | row-level security                                                                 |
+| 13    | threads    | 17    | 16     | 23      | FOR UPDATE / SKIP LOCKED, jsonb operators, row-level security                      |
+| 14    | bots       | 16    | 23     | 22      | FOR UPDATE / SKIP LOCKED, advisory locks, jsonb operators, row-level security      |
+| 15    | billing    | 12    | 22     | 31      | FOR UPDATE / SKIP LOCKED, advisory locks, row-level security, window/aggregate SQL |
+| 16    | spaces     | 17    | 52     | 38      | FOR UPDATE / SKIP LOCKED, advisory locks, row-level security                       |
 
 ## Models by area
 
