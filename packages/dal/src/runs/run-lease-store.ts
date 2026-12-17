@@ -28,8 +28,8 @@ export type NewRun = RunRef & {
   readonly wakeAt?: Date;
 };
 
-export type ClaimOptions = { workerId: string; now: Date; leaseMs: number };
-export type HolderOptions = { workerId: string; fence: number };
+type ClaimOptions = { workerId: string; now: Date; leaseMs: number };
+type HolderOptions = { workerId: string; fence: number };
 
 export interface RunLeaseStore {
   create(run: NewRun): Promise<void>;
