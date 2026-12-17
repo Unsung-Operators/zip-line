@@ -1,4 +1,3 @@
-import { describe } from "vitest";
 import { describeLocksContract } from "../contract/locks-contract.js";
 import { SELF_SORT_KEY, systemKey } from "./keys.js";
 import { createDynamoLocks } from "./locks.js";
@@ -23,5 +22,5 @@ describeLocksContract(
       },
     };
   },
-  dynamoTestEndpoint ? describe : describe.skip,
+  Boolean(dynamoTestEndpoint),
 );

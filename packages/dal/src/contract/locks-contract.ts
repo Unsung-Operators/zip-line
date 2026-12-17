@@ -14,9 +14,9 @@ export function describeLocksContract(
     lapse: (key: string) => Promise<void>;
     cleanup?: () => Promise<void>;
   }>,
-  describeImpl: typeof describe = describe,
+  enabled = true,
 ) {
-  describeImpl(`Locks contract: ${name}`, () => {
+  describe.skipIf(!enabled)(`Locks contract: ${name}`, () => {
     let suffix = 0;
     const nextKey = () => `contract:${Date.now()}:${++suffix}`;
 

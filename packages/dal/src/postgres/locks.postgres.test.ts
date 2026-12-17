@@ -1,5 +1,5 @@
 import { asSystem, createDb } from "@rakazo/db";
-import { afterAll, describe } from "vitest";
+import { afterAll } from "vitest";
 import { describeLocksContract } from "../contract/locks-contract.js";
 import { createPostgresLocks } from "./locks.js";
 
@@ -22,7 +22,7 @@ describeLocksContract(
       },
     };
   },
-  enabled ? describe : describe.skip,
+  enabled,
 );
 
 afterAll(async () => {
