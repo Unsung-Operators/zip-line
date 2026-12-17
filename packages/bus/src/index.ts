@@ -2,7 +2,8 @@ import { SNSClient } from "@aws-sdk/client-sns";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { createAwsBus } from "./aws-driver.js";
 import { createMemoryBus } from "./memory-driver.js";
-import { createS3PayloadStore, type S3Like } from "./payload-store.js";
+import type { S3Like } from "./payload-store.js";
+import { createS3PayloadStore } from "./payload-store.js";
 import type { Bus } from "./types.js";
 
 export * from "./aws-driver.js";
