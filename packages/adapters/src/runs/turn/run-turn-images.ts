@@ -7,6 +7,8 @@ import {
   storedImageMimeType,
 } from "@rakazo/contracts";
 import { blocksToAgentHistoryText, textWithoutQuoteComments } from "@rakazo/core";
+import type { ArtifactStore } from "@rakazo/dal";
+import { createPostgresArtifactStore } from "@rakazo/dal";
 import { MODEL_IMAGE_MAX_RAW_BYTES, prepareImageForModel } from "../../media/tool-result-image.js";
 import { listCurrentTurnFiles } from "../../storage/thread-artifacts.js";
 import { currentTurnFilesInstruction } from "../../storage/thread-artifacts.prompt.js";
@@ -16,6 +18,11 @@ import {
   STEERING_ATTACHMENT_UNAVAILABLE,
   unavailableImageMarker,
 } from "./run-turn-images.prompt.js";
+
+/** The DAL's store when the deps carry one, otherwise today's Postgres behaviour on `prisma`. */
+function artifactStoreOf(deps: ExecutorDeps): ArtifactStore {
+  return deps.artifactStore ?? createPostgresArtifactStore(deps.prisma);
+}
 
 export async function settleSteeringAttachmentLoads<TImage, TFile>(
   images: Promise<TImage[] | undefined>,
@@ -63,12 +70,10 @@ export async function loadCurrentTurnImages(
   const imageBlocks = blocks.filter(isModelImageBlock);
   if (!imageBlocks.length) return undefined;
 
-  const rows = await deps.prisma.artifact.findMany({
-    where: {
-      id: { in: imageBlocks.map((block) => block.artifactId) },
-      spaceId: context.spaceId,
-    },
-  });
+  const rows = await artifactStoreOf(deps).getMany(
+    context.spaceId,
+    imageBlocks.map((block) => block.artifactId),
+  );
   const byId = new Map(rows.map((row) => [row.id, row]));
   const images: NonNullable<AgentRunRequest["currentTurnImages"]> = [];
 
@@ -139,13 +144,10 @@ async function loadTurnImagesWithinBudget(
     return { ...empty, skippedForBudget: true };
   }
 
-  const rows = await deps.prisma.artifact.findMany({
-    where: {
-      id: { in: imageBlocks.map((block) => block.artifactId) },
-      spaceId: context.spaceId,
-    },
-    select: { id: true, storageKey: true, size: true },
-  });
+  const rows = await artifactStoreOf(deps).getMany(
+    context.spaceId,
+    imageBlocks.map((block) => block.artifactId),
+  );
   const byId = new Map(rows.map((row) => [row.id, row]));
   const newestFirst: NonNullable<AgentRunRequest["currentTurnImages"]> = [];
   const unavailable = new Set<number>();
@@ -453,10 +455,7 @@ export async function withLatestStepScreenshot(
       .flatMap((step) => step.calls ?? [])
       .findLast((call) => call.image)?.image?.artifactId;
     if (!artifactId) continue;
-    const row = await deps.prisma.artifact.findFirst({
-      where: { id: artifactId, spaceId: context.spaceId },
-      select: { storageKey: true, mimeType: true, size: true },
-    });
+    const row = await artifactStoreOf(deps).get(context.spaceId, artifactId);
     // A screenshot the reply kept, or an image attachment (seeded fixtures use one).
     const mimeType = row && storedImageMimeType(row.mimeType);
     if (!row || !mimeType) return history;

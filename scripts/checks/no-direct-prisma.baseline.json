@@ -330,7 +330,6 @@
   "packages/adapters/src/runs/tools/run-tools-user-computer.ts",
   "packages/adapters/src/runs/turn/run-model-turn.ts",
   "packages/adapters/src/runs/turn/run-model.ts",
-  "packages/adapters/src/runs/turn/run-turn-images.ts",
   "packages/adapters/src/runs/turn/run-turn-pause.ts",
   "packages/adapters/src/runs/turn/run-turn.ts",
   "packages/adapters/src/runs/turn/tool-step-calls.ts",

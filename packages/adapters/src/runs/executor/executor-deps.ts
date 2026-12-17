@@ -46,6 +46,8 @@ export interface ExecutorDeps {
   maxAttachmentsPerMessage?: number;
   contextStrategy?: AgentContextStrategy;
   prisma: PrismaClient;
+  /** Defaults to the Postgres store on `prisma`; DB_BACKEND=dynamodb callers pass the DAL's. */
+  artifactStore?: import("@rakazo/dal").ArtifactStore;
   events: ThreadEvents;
   runtime: AgentRuntime;
   sandbox: SandboxProvider;
