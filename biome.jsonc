@@ -182,6 +182,7 @@
     {
       "includes": [
         "packages/adapters/**",
+        "packages/bus/**",
         "apps/desktop/src/main/system/monitoring.ts",
         "apps/web/src/lib/platform/monitoring.ts",
         "apps/mobile/lib/platform/monitoring.ts",
