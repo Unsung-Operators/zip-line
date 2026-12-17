@@ -21,7 +21,7 @@ describe("memory bus", () => {
     await bus.subscribe(
       "q",
       { topic: "runs", filter: { kind: ["a", "b"] } },
-      async (m) => void got.push(m.attributes.kind),
+      async (m) => void got.push(m.attributes.kind ?? ""),
     );
     await bus.publish("runs", 1, { kind: "a" });
     await bus.publish("runs", 2, { kind: "c" });
