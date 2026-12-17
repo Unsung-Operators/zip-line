@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { Prisma, PrismaClient } from "../database/client.js";
+import type { ThreadSearchPageRequest } from "./history-retrieval.js";
 import {
   historyMessageText,
   historyReadText,
@@ -112,6 +113,24 @@ describe("local history retrieval", () => {
       }
     },
   );
+  it("takes this chat's pages from an injected source and follows its resume point", async () => {
+    const { mock, prisma } = db();
+    const pages = [
+      { rows: [], resumeBeforeSeq: 7 },
+      { rows: [{ ...row(5), threadId: "thread", indexed: true }] },
+    ];
+    const threadPage = vi.fn(async (_request: ThreadSearchPageRequest) => pages.shift()!);
+    const result = await searchHistory(
+      prisma,
+      scope,
+      { query: "exports", limit: 5 },
+      { threadPage },
+    );
+    expect(result.messages.map((message) => message.seq)).toEqual([5]);
+    expect(threadPage).toHaveBeenCalledTimes(2);
+    expect(threadPage.mock.calls[1]![0]).toMatchObject({ queries: ["exports"], beforeSeq: 7 });
+    expect(mock.$queryRaw).not.toHaveBeenCalledWith(expect.anything());
+  });
   it("bounds search excerpts and pages by stable sequence", async () => {
     const { mock, prisma } = db();
     mock.$queryRaw.mockResolvedValue([row(10), row(9), row(8)]);
