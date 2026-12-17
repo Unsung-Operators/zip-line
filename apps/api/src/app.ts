@@ -74,6 +74,7 @@ import { createAuth, emailCopyAvailable, isBlockedAuthPath } from "@rakazo/auth"
 import type { ModelCredential } from "@rakazo/contracts";
 import { isLocalhostOrLoopbackIp, SERVER_BUILD_HEADER } from "@rakazo/contracts";
 import { encryptionKeyWarning } from "@rakazo/core/node/secrets-guard";
+import { createDalFromEnv } from "@rakazo/dal";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import {
   configureProviderTransactionPool,
@@ -290,6 +291,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     runningExperiments: env.experiments,
   });
   const { prisma, realtime, secrets, analytics, experiments, events } = foundation;
+  // DB_BACKEND picks the backend for the areas already moved onto the DAL; Postgres by default.
+  const dal = await createDalFromEnv({ db: prisma });
   const partnerProgram = env.dubApiKey ? createDubPartnerProgram(env.dubApiKey) : undefined;
   const boardEvents = createBoardEvents(realtime);
   const inMemoryJobs = env.wakeupDriver === "memory" ? new InMemoryJobQueue() : undefined;
@@ -721,6 +724,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     paymentWallet,
     codexCatalog,
     prisma,
+    dal,
     notifications,
     pushTokens,
     workActivities,

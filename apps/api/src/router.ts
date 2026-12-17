@@ -52,6 +52,7 @@ import type {
 import { computerProviderRegistry, computerSignInClient } from "@rakazo/adapters";
 import type { Auth } from "@rakazo/auth";
 import type { FeatureFlags, LabFeature, ModelCredential, NavLink } from "@rakazo/contracts";
+import type { Dal } from "@rakazo/dal";
 import type { BoardEvents, PrismaClient, ThreadEvents } from "@rakazo/db";
 import type { BillingService } from "./billing/billing.js";
 import type { CreditCode } from "./billing/credit-codes.js";
@@ -120,6 +121,8 @@ export interface RouterDeps {
   userDevices?: Pick<UserDeviceGateway, "pairedSince">;
   browserEgressEnabled?: boolean;
   prisma: PrismaClient;
+  /** The data access layer for the backend `DB_BACKEND` selects; absent in tests that use Postgres directly. */
+  dal?: Dal;
   events: ThreadEvents;
   boardEvents: BoardEvents;
   ticketChanges: TicketChangeNotifier;
