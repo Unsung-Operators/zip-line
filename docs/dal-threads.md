@@ -2,11 +2,11 @@
 
 Stores in `packages/dal/src/threads`. Each has a Postgres implementation that wraps today's code and a DynamoDB implementation; one contract (`packages/dal/src/contract`) runs against both (`VERIFY_DATABASE` for Postgres, `DYNAMODB_ENDPOINT` for DynamoDB Local). The DynamoDB key design of each store is documented at the top of its `*.dynamodb.ts` file; this page lists the access patterns.
 
-| Store | Operations | Postgres | DynamoDB keys |
-| --- | --- | --- | --- |
-| `ThreadHistoryStore` | `seqOf`, `pageBefore`, `window`, `hasOlder`, `lastActivity` | `messages` by `(threadId, seq)` | message item `T#<space>#Thread#<id>` / `Msg#<seq, 10 digits>`; message id to seq via `gsi1pk = T#<space>#Message#<id>`; last activity is a backwards `Limit 1` Query per chat |
-| `ThreadUnreadStore` | `markUnreadFrom`, `markUnreadForMembers` (the unread fan-out) | `thread_reads` upsert, thread row held | the member read item `Read#<userId>` in the thread partition; one UpdateItem per recipient, no roster read |
-| `SubThreadStore` | `create`, `get`, `list`, `listOpen`, `rename`, `close`, `reopen`, `openForWork`, `closeForWork` | `threads` rows with a parent | thread item; children by `gsi1pk = T#<space>#SubThreads#<parent>`; open sidebar index `T#<space>#SubThreadsOpen#all`; key uniqueness by a `Key#<key>` marker in the parent partition, written in the creating transaction |
+| Store                | Operations                                                                                      | Postgres                               | DynamoDB keys                                                                                                                                                                                                             |
+| -------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ThreadHistoryStore` | `seqOf`, `pageBefore`, `window`, `hasOlder`, `lastActivity`                                     | `messages` by `(threadId, seq)`        | message item `T#<space>#Thread#<id>` / `Msg#<seq, 10 digits>`; message id to seq via `gsi1pk = T#<space>#Message#<id>`; last activity is a backwards `Limit 1` Query per chat                                             |
+| `ThreadUnreadStore`  | `markUnreadFrom`, `markUnreadForMembers` (the unread fan-out)                                   | `thread_reads` upsert, thread row held | the member read item `Read#<userId>` in the thread partition; one UpdateItem per recipient, no roster read                                                                                                                |
+| `SubThreadStore`     | `create`, `get`, `list`, `listOpen`, `rename`, `close`, `reopen`, `openForWork`, `closeForWork` | `threads` rows with a parent           | thread item; children by `gsi1pk = T#<space>#SubThreads#<parent>`; open sidebar index `T#<space>#SubThreadsOpen#all`; key uniqueness by a `Key#<key>` marker in the parent partition, written in the creating transaction |
 
 ## Not in this part
 
