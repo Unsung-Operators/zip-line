@@ -31,13 +31,13 @@ describeRunLeaseContract(
       }),
     );
     const system = asSystem(prisma);
-    const bot = await system.bot.findFirstOrThrow({ where: { id: identity.botId } });
+    const thread = await system.thread.findFirstOrThrow({ where: { botId: identity.botId } });
     const task = await system.task.create({
       data: {
         spaceId: identity.spaceId,
         userId: identity.userId,
         botId: identity.botId,
-        threadId: bot.threadId,
+        threadId: thread.id,
         prompt: "test",
         status: "running",
       },
@@ -49,7 +49,7 @@ describeRunLeaseContract(
         spaceId: identity.spaceId,
         runId: randomUUID(),
         botId: identity.botId,
-        threadId: bot.threadId,
+        threadId: thread.id,
         taskId: task.id,
         userId: identity.userId,
         trigger: "user_message",

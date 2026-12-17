@@ -8,7 +8,7 @@ export * from "./run-lease-store.js";
 registerStore(RUN_LEASE_STORE, {
   postgres: ({ postgres }) => {
     if (!postgres) throw new Error("RunLeaseStore on postgres needs the database client.");
-    return createPostgresRunLeaseStore(postgres.prisma);
+    return createPostgresRunLeaseStore(postgres);
   },
   dynamodb: ({ dynamodb }) => {
     if (!dynamodb) throw new Error("RunLeaseStore on dynamodb needs the DynamoDB handle.");

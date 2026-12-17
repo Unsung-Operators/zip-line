@@ -1,7 +1,7 @@
 import type { Db } from "@rakazo/db";
 import type { RunLeaseStatus, RunLeaseStore } from "./run-lease-store.js";
 
-type Prisma = Db["prisma"];
+type Prisma = Db;
 
 /** Today's behaviour behind the interface: the `runs` table, claimed with one guarded update. */
 export function createPostgresRunLeaseStore(prisma: Prisma): RunLeaseStore {
