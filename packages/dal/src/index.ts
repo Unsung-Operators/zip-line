@@ -6,6 +6,7 @@ import { createPostgresLocks } from "./postgres/locks.js";
 import { createDalFromParts } from "./registry.js";
 import type { Dal } from "./types.js";
 
+export * from "./files/index.js";
 export * from "./config.js";
 export * from "./dynamodb/client.js";
 export * from "./dynamodb/keys.js";
