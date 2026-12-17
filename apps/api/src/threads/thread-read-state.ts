@@ -1,13 +1,15 @@
 import { ORPCError } from "@orpc/server";
 import type { Actor } from "@rakazo/contracts";
+import type { Dal, ThreadReadStore } from "@rakazo/dal";
+import { createPostgresThreadReadStore, THREAD_READ_STORE } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
-import {
-  markThreadReadFor,
-  markThreadUnreadFromFor,
-  setThreadSnoozeFor,
-  setThreadUnreadFor,
-} from "@rakazo/db";
+import { markThreadUnreadFromFor } from "@rakazo/db";
 import type { ThreadTarget } from "./thread-target.js";
+
+/** The read-state store for the backend `DB_BACKEND` selects; Postgres without a DAL. */
+export function threadReads(deps: { prisma: PrismaClient; dal?: Dal }): ThreadReadStore {
+  return deps.dal ? deps.dal.store(THREAD_READ_STORE) : createPostgresThreadReadStore(deps.prisma);
+}
 
 /** The actor's own read state for a chat. */
 function readerOf(actor: Actor, target: ThreadTarget) {
@@ -19,12 +21,12 @@ function readerOf(actor: Actor, target: ThreadTarget) {
  * had read up to before, or null when it wasn't unread for them or nothing new arrived.
  */
 export function markThreadRead(
-  prisma: PrismaClient,
+  reads: ThreadReadStore,
   actor: Actor,
   target: ThreadTarget,
   options: { displayedSeq?: number } = {},
 ): Promise<number | null> {
-  return markThreadReadFor(prisma, readerOf(actor, target), options);
+  return reads.markRead(readerOf(actor, target), options);
 }
 
 /**
@@ -43,12 +45,12 @@ export async function markThreadUnreadFrom(
 }
 
 export async function setThreadUnreadState(
-  prisma: PrismaClient,
+  reads: ThreadReadStore,
   actor: Actor,
   target: ThreadTarget,
   unread: boolean,
 ) {
-  await setThreadUnreadFor(prisma, readerOf(actor, target), unread);
+  await reads.setUnread(readerOf(actor, target), unread);
 }
 
 /** The longest a chat can be snoozed. */
@@ -56,7 +58,7 @@ const MAX_SNOOZE_MS = 366 * 24 * 60 * 60 * 1000;
 
 /** Snoozes the chat for the actor until `until`, or wakes it with null. */
 export async function setThreadSnooze(
-  prisma: PrismaClient,
+  reads: ThreadReadStore,
   actor: Actor,
   target: ThreadTarget,
   until: string | null,
@@ -66,5 +68,5 @@ export async function setThreadSnooze(
   if (wake && (wake.getTime() <= now || wake.getTime() - now > MAX_SNOOZE_MS)) {
     throw new ORPCError("BAD_REQUEST", { message: "Pick a time within the next year" });
   }
-  await setThreadSnoozeFor(prisma, readerOf(actor, target), wake);
+  await reads.setSnooze(readerOf(actor, target), wake);
 }

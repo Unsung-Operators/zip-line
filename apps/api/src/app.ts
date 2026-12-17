@@ -721,6 +721,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     paymentWallet,
     codexCatalog,
     prisma,
+    dal: await import("@rakazo/dal").then((dal) => dal.createDalFromEnv({ db: prisma })),
     notifications,
     pushTokens,
     workActivities,

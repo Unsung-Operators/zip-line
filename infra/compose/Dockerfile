@@ -25,6 +25,7 @@ COPY --chmod=755 packages/auth/package.json packages/auth/
 COPY --chmod=755 packages/chat-ui/package.json packages/chat-ui/
 COPY --chmod=755 packages/contracts/package.json packages/contracts/
 COPY --chmod=755 packages/core/package.json packages/core/
+COPY --chmod=755 packages/dal/package.json packages/dal/
 COPY --chmod=755 packages/db/package.json packages/db/
 COPY --chmod=755 packages/i18n/package.json packages/i18n/
 COPY --chmod=755 packages/logging/package.json packages/logging/

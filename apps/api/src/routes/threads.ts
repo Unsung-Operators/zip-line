@@ -60,6 +60,7 @@ import {
   markThreadUnreadFrom,
   setThreadSnooze,
   setThreadUnreadState,
+  threadReads,
 } from "../threads/thread-read-state.js";
 import { retryThreadRun } from "../threads/thread-retry.js";
 import type { UserSendInput } from "../threads/thread-send.js";
@@ -796,7 +797,7 @@ export function threadsRoutes(ctx: RouterContext) {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
           allowSubThread: true,
         });
-        const unreadAfterSeq = await markThreadRead(deps.prisma, context.actor, target, {
+        const unreadAfterSeq = await markThreadRead(threadReads(deps), context.actor, target, {
           displayedSeq: input.displayedSeq,
         });
         return { ok: true as const, unreadAfterSeq };
@@ -808,7 +809,7 @@ export function threadsRoutes(ctx: RouterContext) {
         if (input.messageId) {
           await markThreadUnreadFrom(deps.prisma, context.actor, target, input.messageId);
         } else {
-          await setThreadUnreadState(deps.prisma, context.actor, target, true);
+          await setThreadUnreadState(threadReads(deps), context.actor, target, true);
         }
         return { ok: true as const };
       }),
@@ -816,7 +817,7 @@ export function threadsRoutes(ctx: RouterContext) {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
           allowSubThread: true,
         });
-        await setThreadSnooze(deps.prisma, context.actor, target, input.until);
+        await setThreadSnooze(threadReads(deps), context.actor, target, input.until);
         return { ok: true as const };
       }),
     },
