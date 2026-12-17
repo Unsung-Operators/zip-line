@@ -1,0 +1,35 @@
+import type { Db } from "@rakazo/db";
+import { resolveDbBackend } from "./config.js";
+import { createDynamoHandle } from "./dynamodb/client.js";
+import { createDynamoLocks } from "./dynamodb/locks.js";
+import { createPostgresLocks } from "./postgres/locks.js";
+import { createDalFromParts } from "./registry.js";
+import type { Dal } from "./types.js";
+
+export * from "./config.js";
+export * from "./dynamodb/client.js";
+export * from "./dynamodb/keys.js";
+export * from "./dynamodb/locks.js";
+export * from "./dynamodb/tables.js";
+export * from "./dynamodb/unit-of-work.js";
+export * from "./postgres/locks.js";
+export * from "./postgres/unit-of-work.js";
+export * from "./registry.js";
+export * from "./types.js";
+
+/**
+ * Builds the DAL for the backend `DB_BACKEND` selects. Postgres (default) needs the app's `Db`;
+ * DynamoDB reads DYNAMODB_TABLE and, for DynamoDB Local, DYNAMODB_ENDPOINT.
+ */
+export async function createDalFromEnv(
+  options: { db?: Db; env?: Record<string, string | undefined> } = {},
+): Promise<Dal> {
+  const env = options.env ?? process.env;
+  const backend = resolveDbBackend(env);
+  if (backend === "postgres") {
+    if (!options.db) throw new Error("DB_BACKEND=postgres needs the app's database client.");
+    return createDalFromParts(backend, createPostgresLocks(options.db), { postgres: options.db });
+  }
+  const dynamodb = await createDynamoHandle(env);
+  return createDalFromParts(backend, createDynamoLocks(dynamodb), { dynamodb });
+}
