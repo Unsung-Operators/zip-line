@@ -22,6 +22,7 @@ export { createPostgresRunLeaseStore } from "./runs/run-lease-store.postgres.js"
 export * from "./spaces/index.js";
 export * from "./threads/index.js";
 export * from "./types.js";
+export * from "./usage/index.js";
 
 /**
  * Builds the DAL for the backend `DB_BACKEND` selects. Postgres (default) needs the app's `Db`;
