@@ -855,7 +855,6 @@
   "packages/db/src/encryption/content-migration.ts:ContentMigrationProgress",
   "packages/db/src/history/content-export.ts:ContentExportFilter",
   "packages/db/src/history/history-retrieval.ts:HistoryAttachment",
-  "packages/db/src/history/history-retrieval.ts:HistoryScope",
   "packages/db/src/history/retention-days.ts:MAX_RETENTION_DAYS",
   "packages/db/src/messaging/messaging.ts:MESSAGING_LINK_CODE_TTL_MS",
   "packages/db/src/messaging/messaging.ts:RedeemedMessagingLink",
