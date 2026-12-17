@@ -291,8 +291,6 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     runningExperiments: env.experiments,
   });
   const { prisma, realtime, secrets, analytics, experiments, events } = foundation;
-  // DB_BACKEND picks the backend for the areas already moved onto the DAL; Postgres by default.
-  const dal = await createDalFromEnv({ db: prisma });
   const partnerProgram = env.dubApiKey ? createDubPartnerProgram(env.dubApiKey) : undefined;
   const boardEvents = createBoardEvents(realtime);
   const inMemoryJobs = env.wakeupDriver === "memory" ? new InMemoryJobQueue() : undefined;
@@ -724,7 +722,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     paymentWallet,
     codexCatalog,
     prisma,
-    dal,
+    dal: await createDalFromEnv({ db: prisma }),
     notifications,
     pushTokens,
     workActivities,
