@@ -138,7 +138,6 @@
   "apps/api/src/threads/thread-image-admission.ts",
   "apps/api/src/threads/thread-images.ts",
   "apps/api/src/threads/thread-message-pages.ts",
-  "apps/api/src/threads/thread-pins.ts",
   "apps/api/src/threads/thread-reactions.ts",
   "apps/api/src/threads/thread-retry.ts",
   "apps/api/src/threads/thread-send.ts",
