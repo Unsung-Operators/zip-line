@@ -29,7 +29,7 @@ import {
   historySearchText,
 } from "./history-text.js";
 
-export { historyMessageText, historyReadText };
+export { historyMessageText, historyReadText, historySearchText };
 
 /** Only the executor supplies scope; tool arguments cannot widen it. Threads are the space's. */
 export interface HistoryScope {
@@ -443,6 +443,110 @@ async function hasToolWork(
   return rows.length > 0;
 }
 
+interface HistoryFilterRequest {
+  queries: string[];
+  kinds?: HistorySearchInput["kinds"];
+  botId?: string;
+  before?: Date;
+  after?: Date;
+  beforeSeq: number;
+  myChats: boolean;
+  botOnly: boolean;
+  byOffset: boolean;
+}
+/** The WHERE clause every history search page shares, and the column telling indexed rows apart. */
+async function historySearchFilters(
+  prisma: PrismaClient,
+  scope: HistoryScope,
+  request: HistoryFilterRequest,
+) {
+  const matches = await Promise.all(
+    request.queries.map((q) => historyMatch(prisma, scope.spaceId, q)),
+  );
+  const kindFilter = request.kinds
+    ? Prisma.sql`AND (${Prisma.join(
+        request.kinds.map((kind) =>
+          kind === "bot_messages"
+            ? Prisma.sql`jsonb_path_exists(m.blocks, '$[*] ? (@.kind == "bot_message_sent" || @.kind == "bot_message_received" || @.kind == "handoff")')`
+            : kind === "user_messages"
+              ? Prisma.sql`m.role = 'user' AND jsonb_path_exists(m.blocks, '$[*] ? (@.kind == "text" || @.kind == "channel_message" || @.kind == "file" || @.kind == "image")')`
+              : kind === "tool_work"
+                ? TOOL_WORK
+                : // A reply can be only tool steps or product cards; search indexes those too.
+                  Prisma.sql`m.role = 'bot' AND jsonb_path_exists(m.blocks, '$[*] ? (@.kind == "text" || @.kind == "steps" || @.kind == "products")')`,
+        ),
+        " OR ",
+      )})`
+    : Prisma.empty;
+  const filters = Prisma.sql`
+    ${visible(scope, request.myChats, undefined, request.botOnly)}
+    ${matches.length ? Prisma.sql`AND (${Prisma.join(matches, " OR ")})` : Prisma.empty}
+    ${
+      request.botId
+        ? Prisma.sql`AND (t."botId" = ${request.botId} OR t."memberBotId" = ${request.botId} OR EXISTS (
+      SELECT 1 FROM chat_group_members member JOIN bots b ON b.id = member."botId"
+      WHERE member."groupId" = t."groupId" AND b.id = ${request.botId}
+        AND b."spaceId" = ${scope.spaceId} AND b."archivedAt" IS NULL
+    ))`
+        : Prisma.empty
+    }
+    ${kindFilter}
+    ${request.before ? Prisma.sql`AND m."createdAt" < ${request.before}` : Prisma.empty}
+    ${request.after ? Prisma.sql`AND m."createdAt" >= ${request.after}` : Prisma.empty}
+    ${request.byOffset && Number.isFinite(request.beforeSeq) ? Prisma.sql`AND (t.id <> ${scope.threadId} OR m.seq < ${request.beforeSeq})` : Prisma.empty}
+    ${request.myChats && scope.searchAt ? Prisma.sql`AND m."createdAt" < ${scope.searchAt}` : Prisma.empty}`;
+  const indexed = contentEncryptionOf(prisma) ? INDEXED_MESSAGE : Prisma.sql`false`;
+  return { filters, indexed };
+}
+
+/** One page of this chat's search: what a `MessageSearchStore` hands the history search. */
+export interface ThreadSearchPageRequest {
+  /** The words to find; none lists by `kinds` alone. */
+  queries: string[];
+  kinds?: HistorySearchInput["kinds"];
+  botId?: string;
+  before?: Date;
+  after?: Date;
+  /** Only messages below this sequence; the caller's boundary and cursor, already combined. */
+  beforeSeq?: number;
+  /** At most this many rows, newest sequence first. */
+  limit: number;
+}
+export type ThreadSearchRow = HistoryRow;
+/** A page of rows; `resumeBeforeSeq` says a backend stopped looking early and where to go on. */
+export interface ThreadSearchPage {
+  rows: ThreadSearchRow[];
+  resumeBeforeSeq?: number;
+}
+
+/**
+ * The Postgres page of this chat's search: visibility, blind-index or full-text candidates,
+ * kinds and dates, newest sequence first. Candidates are a superset when `indexed`: the caller
+ * keeps those whose text has every word.
+ */
+export async function searchThreadPage(
+  prisma: PrismaClient,
+  scope: HistoryScope,
+  page: ThreadSearchPageRequest,
+): Promise<ThreadSearchRow[]> {
+  const { filters, indexed } = await historySearchFilters(prisma, scope, {
+    ...page,
+    beforeSeq: page.beforeSeq ?? Number.POSITIVE_INFINITY,
+    myChats: false,
+    botOnly: false,
+    byOffset: false,
+  });
+  return messageRows(
+    prisma,
+    Prisma.sql`
+    SELECT ${columns}, ${indexed} AS indexed
+    FROM messages m JOIN threads t ON t.id = m."threadId"
+    WHERE ${filters}
+      ${page.beforeSeq !== undefined && Number.isFinite(page.beforeSeq) ? Prisma.sql`AND m.seq < ${page.beforeSeq}` : Prisma.empty}
+    ORDER BY m.seq DESC LIMIT ${page.limit}`,
+  );
+}
+
 /**
  * Blind-index (or full-text) search. A single query in
  * this chat pages by descending sequence; variants or my_chats page newest first
@@ -452,6 +556,10 @@ export async function searchHistory(
   prisma: PrismaClient,
   scope: HistoryScope,
   input: HistorySearchInput,
+  options: {
+    /** Where this chat's pages come from; Postgres (this file's own query) when omitted. */
+    threadPage?: (page: ThreadSearchPageRequest) => Promise<ThreadSearchPage>;
+  } = {},
 ) {
   // With neither query nor queries, kinds alone list the newest messages of those kinds.
   const browsing = input.query === undefined && input.queries === undefined;
@@ -499,44 +607,21 @@ export async function searchHistory(
     input.beforeSeq ?? Number.POSITIVE_INFINITY,
     scope.searchBeforeSeq ?? Number.POSITIVE_INFINITY,
   );
-  const matches = await Promise.all(queries.map((q) => historyMatch(prisma, scope.spaceId, q)));
-  const kindFilter = input.kinds
-    ? Prisma.sql`AND (${Prisma.join(
-        input.kinds.map((kind) =>
-          kind === "bot_messages"
-            ? Prisma.sql`jsonb_path_exists(m.blocks, '$[*] ? (@.kind == "bot_message_sent" || @.kind == "bot_message_received" || @.kind == "handoff")')`
-            : kind === "user_messages"
-              ? Prisma.sql`m.role = 'user' AND jsonb_path_exists(m.blocks, '$[*] ? (@.kind == "text" || @.kind == "channel_message" || @.kind == "file" || @.kind == "image")')`
-              : kind === "tool_work"
-                ? TOOL_WORK
-                : // A reply can be only tool steps or product cards; search indexes those too.
-                  Prisma.sql`m.role = 'bot' AND jsonb_path_exists(m.blocks, '$[*] ? (@.kind == "text" || @.kind == "steps" || @.kind == "products")')`,
-        ),
-        " OR ",
-      )})`
-    : Prisma.empty;
-  const filters = Prisma.sql`
-    ${visible(scope, myChats, undefined, botOnly)}
-    ${matches.length ? Prisma.sql`AND (${Prisma.join(matches, " OR ")})` : Prisma.empty}
-    ${
-      input.botId
-        ? Prisma.sql`AND (t."botId" = ${input.botId} OR t."memberBotId" = ${input.botId} OR EXISTS (
-      SELECT 1 FROM chat_group_members member JOIN bots b ON b.id = member."botId"
-      WHERE member."groupId" = t."groupId" AND b.id = ${input.botId}
-        AND b."spaceId" = ${scope.spaceId} AND b."archivedAt" IS NULL
-    ))`
-        : Prisma.empty
-    }
-    ${kindFilter}
-    ${before ? Prisma.sql`AND m."createdAt" < ${before}` : Prisma.empty}
-    ${after ? Prisma.sql`AND m."createdAt" >= ${after}` : Prisma.empty}
-    ${byOffset && Number.isFinite(beforeSeq) ? Prisma.sql`AND (t.id <> ${scope.threadId} OR m.seq < ${beforeSeq})` : Prisma.empty}
-    ${myChats && scope.searchAt ? Prisma.sql`AND m."createdAt" < ${scope.searchAt}` : Prisma.empty}`;
+  const { filters, indexed } = await historySearchFilters(prisma, scope, {
+    queries,
+    kinds: input.kinds,
+    botId: input.botId,
+    before,
+    after,
+    beforeSeq,
+    myChats,
+    botOnly,
+    byOffset,
+  });
   // Blind-index tokens are 32-bit and share the array with prefix tokens, so an
   // indexed candidate is kept only if its decrypted text has every word of a query.
   // False candidates are skipped and the scan continues, so pages stay full.
   const terms = queries.map(searchTerms);
-  const indexed = contentEncryptionOf(prisma) ? INDEXED_MESSAGE : Prisma.sql`false`;
   const rows: Array<HistoryRow & { matchedQueryIndexes: number[]; nextOffset: number }> = [];
   let cursor = beforeSeq;
   let scanned = offset;
@@ -547,23 +632,39 @@ export async function searchHistory(
       unscanned = true;
       break;
     }
-    const batch = await messageRows(
-      prisma,
-      byOffset
-        ? Prisma.sql`
+    let resume: number | undefined;
+    const batch = await (!byOffset && options.threadPage
+      ? options
+          .threadPage({
+            queries,
+            kinds: input.kinds,
+            botId: input.botId,
+            before,
+            after,
+            beforeSeq: Number.isFinite(cursor) ? cursor : undefined,
+            limit: limit + 1,
+          })
+          .then((page) => {
+            resume = page.resumeBeforeSeq;
+            return page.rows;
+          })
+      : messageRows(
+          prisma,
+          byOffset
+            ? Prisma.sql`
     SELECT ${columns}, ${indexed} AS indexed, COALESCE(b.name, g.name) AS "chatName"
     FROM messages m JOIN threads t ON t.id = m."threadId"
     LEFT JOIN bots b ON b.id = COALESCE(t."botId", t."memberBotId")
     LEFT JOIN chat_groups g ON g.id = t."groupId"
     WHERE ${filters}
     ORDER BY m."createdAt" DESC, m.id DESC LIMIT ${limit + 1} OFFSET ${scanned}`
-        : Prisma.sql`
+            : Prisma.sql`
     SELECT ${columns}, ${indexed} AS indexed
     FROM messages m JOIN threads t ON t.id = m."threadId"
     WHERE ${filters}
       ${Number.isFinite(cursor) ? Prisma.sql`AND m.seq < ${cursor}` : Prisma.empty}
     ORDER BY m.seq DESC LIMIT ${limit + 1}`,
-    );
+        ));
     for (const row of batch) {
       scanned += 1;
       const text = new Set(searchTerms(historySearchText(row.blocks)));
@@ -573,8 +674,8 @@ export async function searchHistory(
       if (browsing || !row.indexed || matchedQueryIndexes.length)
         rows.push({ ...row, matchedQueryIndexes, nextOffset: scanned });
     }
-    if (batch.length <= limit) break;
-    cursor = batch.at(-1)!.seq;
+    if (batch.length <= limit && resume === undefined) break;
+    cursor = batch.length > limit ? batch.at(-1)!.seq : (resume ?? batch.at(-1)!.seq);
   }
   const attachments = await messageAttachments(prisma, scope, rows.slice(0, limit));
   const mayHint =
