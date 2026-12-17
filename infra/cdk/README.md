@@ -46,3 +46,14 @@ bootstrap `cdk-*` roles, and CloudFormation runs with the `zipline-nonprod-cfn-e
 Everything is pay-per-request: Lambda, API Gateway (HTTP + WebSocket), SNS, SQS, DynamoDB on demand,
 Scheduler and S3 all bill per use. At idle the only charges are storage (S3 objects, DynamoDB items,
 CloudWatch logs), which are cents per month for a non-production stack. Target: about $0 at idle.
+
+## Web front end on S3 + CloudFront (#12)
+
+Set `ZIPLINE_WEB_HOSTING=s3` (default `docker`, which keeps today's web image and adds nothing).
+The stack then adds a private bucket `zipline-<stage>-web-<account>` behind CloudFront with origin
+access control. A CloudFront Function rewrites extension-less paths to `/index.html` (SPA deep
+links); `/api/*`, `/rpc/*` and `/.well-known/*` go to the HTTP API, so the app keeps calling its
+API same-origin with no build-time base URL. `scripts/publish-web.sh` uploads `apps/web/dist`
+with `assets/` immutable for a year and everything else `no-cache`, then invalidates. The deploy
+workflow sets `ZIPLINE_WEB_HOSTING=s3` for nonprod and publishes after `cdk deploy`. The Docker
+web image is unchanged. WebSocket streaming goes to the stack's WebSocket API URL once #7 lands.
