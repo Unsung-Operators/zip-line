@@ -1,9 +1,8 @@
-import { S3Client } from "@aws-sdk/client-s3";
 import { SNSClient } from "@aws-sdk/client-sns";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { createAwsBus } from "./aws-driver.js";
 import { createMemoryBus } from "./memory-driver.js";
-import { createS3PayloadStore } from "./payload-store.js";
+import { createS3PayloadStore, type S3Like } from "./payload-store.js";
 import type { Bus } from "./types.js";
 
 export * from "./aws-driver.js";
@@ -12,7 +11,7 @@ export * from "./memory-driver.js";
 export * from "./payload-store.js";
 export * from "./types.js";
 
-export type BusEnv = Record<string, string | undefined>;
+type BusEnv = Record<string, string | undefined>;
 
 /**
  * Builds the bus from env. `BUS_DRIVER` is `memory` (default) or `aws`.
@@ -29,11 +28,22 @@ export function createBusFromEnv(env: BusEnv = process.env): Bus {
   return createAwsBus({
     sns: new SNSClient({}),
     sqs: new SQSClient({}),
-    payloads: createS3PayloadStore(new S3Client({}), bucket),
+    payloads: createS3PayloadStore(lazyS3(), bucket),
     namePrefix: env.BUS_NAME_PREFIX,
     fifoTopics: env.BUS_FIFO_TOPICS?.split(",")
       .map((s) => s.trim())
       .filter(Boolean),
     provision: !["0", "false", "off", "no"].includes((env.BUS_PROVISION ?? "true").toLowerCase()),
   });
+}
+
+/** Loads the optional S3 SDK only when an oversized payload needs it. */
+function lazyS3(): S3Like {
+  let client: Promise<S3Like> | undefined;
+  return {
+    async send(command) {
+      client ??= import("@aws-sdk/client-s3").then(({ S3Client }) => new S3Client({}) as S3Like);
+      return (await client).send(command);
+    },
+  };
 }

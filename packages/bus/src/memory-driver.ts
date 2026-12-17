@@ -21,7 +21,7 @@ type QueueState = {
 };
 
 /** In-process bus for local development and tests. */
-export type MemoryBus = Bus & {
+type MemoryBus = Bus & {
   /** Resolves when every queue is empty and no handler is running. */
   idle(): Promise<void>;
   deadLetters(queue: string): BusMessage[];

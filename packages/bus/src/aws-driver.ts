@@ -13,7 +13,7 @@ import type { Envelope, PayloadStore } from "./payload-store.js";
 import type { Bus, BusAttributes, BusHandler, PublishOptions, SubscribeOptions } from "./types.js";
 import { DEFAULT_MAX_RECEIVES } from "./types.js";
 
-export type AwsBusOptions = {
+type AwsBusOptions = {
   sns: SNSClient;
   sqs: SQSClient;
   payloads: PayloadStore;
