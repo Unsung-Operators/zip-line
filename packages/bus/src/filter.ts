@@ -1,4 +1,4 @@
-import type { BusAttributes, BusFilter } from "./types";
+import type { BusAttributes, BusFilter } from "./types.js";
 
 export function matchesFilter(filter: BusFilter | undefined, attributes: BusAttributes): boolean {
   if (!filter) return true;

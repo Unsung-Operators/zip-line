@@ -9,9 +9,9 @@ import {
   ReceiveMessageCommand,
   SetQueueAttributesCommand,
 } from "@aws-sdk/client-sqs";
-import type { Envelope, PayloadStore } from "./payload-store";
-import type { Bus, BusAttributes, BusHandler, PublishOptions, SubscribeOptions } from "./types";
-import { DEFAULT_MAX_RECEIVES } from "./types";
+import type { Envelope, PayloadStore } from "./payload-store.js";
+import type { Bus, BusAttributes, BusHandler, PublishOptions, SubscribeOptions } from "./types.js";
+import { DEFAULT_MAX_RECEIVES } from "./types.js";
 
 export type AwsBusOptions = {
   sns: SNSClient;

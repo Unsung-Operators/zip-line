@@ -2,8 +2,8 @@ import type { S3Client } from "@aws-sdk/client-s3";
 import type { SNSClient } from "@aws-sdk/client-sns";
 import type { SQSClient } from "@aws-sdk/client-sqs";
 import { describe, expect, it } from "vitest";
-import { createAwsBus } from "./aws-driver";
-import { createS3PayloadStore } from "./payload-store";
+import { createAwsBus } from "./aws-driver.js";
+import { createS3PayloadStore } from "./payload-store.js";
 
 type Call = { name: string; input: Record<string, unknown> };
 

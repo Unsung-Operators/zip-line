@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { matchesFilter } from "./filter";
+import { matchesFilter } from "./filter.js";
 import type {
   Bus,
   BusAttributes,
@@ -7,8 +7,8 @@ import type {
   BusMessage,
   PublishOptions,
   SubscribeOptions,
-} from "./types";
-import { DEFAULT_MAX_RECEIVES } from "./types";
+} from "./types.js";
+import { DEFAULT_MAX_RECEIVES } from "./types.js";
 
 type QueueState = {
   name: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createBusFromEnv } from "./index";
-import { createMemoryBus } from "./memory-driver";
+import { createBusFromEnv } from "./index.js";
+import { createMemoryBus } from "./memory-driver.js";
 
 describe("memory bus", () => {
   it("delivers a published message to every subscribed queue", async () => {

@@ -1,16 +1,16 @@
 import { S3Client } from "@aws-sdk/client-s3";
 import { SNSClient } from "@aws-sdk/client-sns";
 import { SQSClient } from "@aws-sdk/client-sqs";
-import { createAwsBus } from "./aws-driver";
-import { createMemoryBus } from "./memory-driver";
-import { createS3PayloadStore } from "./payload-store";
-import type { Bus } from "./types";
+import { createAwsBus } from "./aws-driver.js";
+import { createMemoryBus } from "./memory-driver.js";
+import { createS3PayloadStore } from "./payload-store.js";
+import type { Bus } from "./types.js";
 
-export * from "./aws-driver";
-export * from "./filter";
-export * from "./memory-driver";
-export * from "./payload-store";
-export * from "./types";
+export * from "./aws-driver.js";
+export * from "./filter.js";
+export * from "./memory-driver.js";
+export * from "./payload-store.js";
+export * from "./types.js";
 
 export type BusEnv = Record<string, string | undefined>;
 
