@@ -27,7 +27,7 @@ export type ArtifactRecord = {
   readonly createdAt: Date;
 };
 
-export type NewArtifact = {
+type NewArtifact = {
   readonly spaceId: string;
   readonly userId: string;
   readonly botId?: string | null;

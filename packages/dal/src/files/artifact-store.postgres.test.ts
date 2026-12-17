@@ -29,8 +29,10 @@ describeArtifactContract(
     const identity = await provision();
     const other = await provision();
     const store = createPostgresArtifactStore(prisma);
-    const as = (spaceId: string) => <T>(fn: () => Promise<T>) =>
-      runAsTenant({ spaceId, userId: identity.userId }, fn);
+    const as =
+      (spaceId: string) =>
+      <T>(fn: () => Promise<T>) =>
+        runAsTenant({ spaceId, userId: identity.userId }, fn);
     const scopedTo = (spaceId: string): ArtifactStore => {
       const inTenant = as(spaceId);
       return {

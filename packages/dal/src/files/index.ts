@@ -1,6 +1,6 @@
 import { registerStore } from "../registry.js";
-import { ARTIFACT_STORE } from "./artifact-store.js";
 import { createDynamoArtifactStore } from "./artifact-store.dynamodb.js";
+import { ARTIFACT_STORE } from "./artifact-store.js";
 import { createPostgresArtifactStore } from "./artifact-store.postgres.js";
 
 export * from "./artifact-store.js";

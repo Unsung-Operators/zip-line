@@ -85,7 +85,14 @@ export function createDynamoArtifactStore(handle: DynamoHandle): ArtifactStore {
       const { PutCommand } = await import("@aws-sdk/lib-dynamodb");
       const id = randomUUID().replaceAll("-", "");
       const optional: Item = {};
-      for (const field of ["botId", "groupId", "runId", "memberUserId", "description", "rootArtifactId"] as const) {
+      for (const field of [
+        "botId",
+        "groupId",
+        "runId",
+        "memberUserId",
+        "description",
+        "rootArtifactId",
+      ] as const) {
         const value = input[field];
         if (value !== undefined && value !== null) optional[field] = value;
       }
@@ -127,7 +134,8 @@ export function createDynamoArtifactStore(handle: DynamoHandle): ArtifactStore {
         );
         return result.Attributes ? toRecord(result.Attributes) : undefined;
       } catch (error) {
-        if ((error as { name?: string }).name === "ConditionalCheckFailedException") return undefined;
+        if ((error as { name?: string }).name === "ConditionalCheckFailedException")
+          return undefined;
         throw error;
       }
     },
