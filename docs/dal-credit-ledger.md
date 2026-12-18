@@ -28,13 +28,13 @@ Additive only. The Postgres store wraps the existing tables and functions, so no
 
 Single main table, no new GSI. Everything of one organization shares one partition so a reservation can read its lots with one consistent `Query` and write them in one transaction.
 
-| Item | `pk` | `sk` | Notes |
-| --- | --- | --- | --- |
-| Wallet (part 2) | `SYS#CreditWallet#<org>` | `#` | `balanceMicros`, `v`; the only balance. |
-| Entry | `SYS#CreditLedger#<org>` | `E#<entryId>` | amount (negative for spend), `pending`, `source`, `callId`, attribution, `allocations` (lot sort key and amount), `v`, `createdAt`. |
-| Source pointer | `SYS#CreditLedger#<org>` | `S#<source>` | `entryId`; written with `attribute_not_exists(pk)`, so `source` and `callId` stay unique as the Postgres unique indexes make them. |
-| Lot | `SYS#CreditLedger#<org>` | `L#<expiryRank>#<createdAtMs>#<lotId>` | `amountMicros`, `availableMicros`, `usedMicros`, `expiredMicros`, `expiresAt`, `v`. |
-| Journal event | `SYS#CreditLedger#<org>` | `A#<source>` | Replaces the Postgres triggers: written in the same transaction as the change it records. |
+| Item            | `pk`                     | `sk`                                   | Notes                                                                                                                               |
+| --------------- | ------------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Wallet (part 2) | `SYS#CreditWallet#<org>` | `#`                                    | `balanceMicros`, `v`; the only balance.                                                                                             |
+| Entry           | `SYS#CreditLedger#<org>` | `E#<entryId>`                          | amount (negative for spend), `pending`, `source`, `callId`, attribution, `allocations` (lot sort key and amount), `v`, `createdAt`. |
+| Source pointer  | `SYS#CreditLedger#<org>` | `S#<source>`                           | `entryId`; written with `attribute_not_exists(pk)`, so `source` and `callId` stay unique as the Postgres unique indexes make them.  |
+| Lot             | `SYS#CreditLedger#<org>` | `L#<expiryRank>#<createdAtMs>#<lotId>` | `amountMicros`, `availableMicros`, `usedMicros`, `expiredMicros`, `expiresAt`, `v`.                                                 |
+| Journal event   | `SYS#CreditLedger#<org>` | `A#<source>`                           | Replaces the Postgres triggers: written in the same transaction as the change it records.                                           |
 
 `expiryRank` is the expiry in epoch milliseconds, zero padded to 15 digits, and `999999999999999` for a lot that never expires. A forward `Query` over `L#` therefore returns lots in exactly the Postgres allocation order (expiry ascending with nulls last, then created, then id). The lots due at `now` are the contiguous range `L#000...` to `L#<rank(now)>~`, so expiry needs no filter scan. A lot's expiry is part of its key; changing it (`resizeCreditLot` with a new expiry) is a delete and put in one transaction.
 
