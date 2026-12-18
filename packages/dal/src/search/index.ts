@@ -1,4 +1,5 @@
 import { registerStore } from "../registry.js";
+import { createDynamoChatDirectory } from "./chat-directory.dynamodb.js";
 import { createDynamoMessageSearchStore } from "./message-search-store.dynamodb.js";
 import { MESSAGE_SEARCH_STORE } from "./message-search-store.js";
 import { createPostgresMessageSearchStore } from "./message-search-store.postgres.js";
@@ -13,6 +14,6 @@ registerStore(MESSAGE_SEARCH_STORE, {
   },
   dynamodb: ({ dynamodb }) => {
     if (!dynamodb) throw new Error("MessageSearchStore on dynamodb needs the DynamoDB handle.");
-    return createDynamoMessageSearchStore(dynamodb);
+    return createDynamoMessageSearchStore(dynamodb, { chats: createDynamoChatDirectory(dynamodb) });
   },
 });

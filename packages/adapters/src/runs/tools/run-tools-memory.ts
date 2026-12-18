@@ -126,7 +126,10 @@ async function readHistoryTool(ctx: RunContext, call: ToolCall) {
       deps.prisma,
       scope,
       parsed.data,
-      messageSearch && { threadPage: (page) => messageSearch.searchThreadPage(scope, page) },
+      messageSearch && {
+        threadPage: (page) => messageSearch.searchThreadPage(scope, page),
+        chatsPage: (page) => messageSearch.searchChatsPage(scope, page),
+      },
     );
   } else {
     const parsed = HistoryReadInputSchema.safeParse(given);

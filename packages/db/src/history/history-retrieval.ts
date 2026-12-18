@@ -22,6 +22,14 @@ import {
   UNINDEXED_MESSAGE,
 } from "../encryption/content-encryption.js";
 import { routineReadableSql } from "../threads/messages.js";
+import type {
+  ChatSearchPage,
+  ChatSearchPageRequest,
+  HistoryRow,
+  ThreadSearchPage,
+  ThreadSearchPageRequest,
+  ThreadSearchRow,
+} from "./history-search-types.js";
 import {
   historyAttachmentBlocks,
   historyMessageText,
@@ -50,20 +58,6 @@ export interface HistoryScope {
   ownerOnly?: string;
   /** Whose my_chats search this is: their own private chats join it, nobody else's ever do. */
   requesterUserId?: string;
-}
-interface HistoryRow {
-  id: string;
-  seq: number;
-  role: string;
-  runId: string | null;
-  replyToMessageId: string | null;
-  createdAt: Date;
-  blocks: Prisma.JsonValue;
-  threadId: string;
-  groupId?: string | null;
-  botId?: string | null;
-  chatName?: string;
-  indexed?: boolean;
 }
 /** Bounds the scan when blind-index collisions keep producing false candidates. */
 const MAX_SEARCH_SCANS = 20;
@@ -499,24 +493,43 @@ async function historySearchFilters(
   return { filters, indexed };
 }
 
-/** One page of this chat's search: what a `MessageSearchStore` hands the history search. */
-export interface ThreadSearchPageRequest {
-  /** The words to find; none lists by `kinds` alone. */
-  queries: string[];
-  kinds?: HistorySearchInput["kinds"];
-  botId?: string;
-  before?: Date;
-  after?: Date;
-  /** Only messages below this sequence; the caller's boundary and cursor, already combined. */
-  beforeSeq?: number;
-  /** At most this many rows, newest sequence first. */
-  limit: number;
+function chatsRows(
+  prisma: PrismaClient,
+  filters: Prisma.Sql,
+  indexed: Prisma.Sql,
+  limit: number,
+  offset: number,
+) {
+  return messageRows(
+    prisma,
+    Prisma.sql`
+    SELECT ${columns}, ${indexed} AS indexed, COALESCE(b.name, g.name) AS "chatName"
+    FROM messages m JOIN threads t ON t.id = m."threadId"
+    LEFT JOIN bots b ON b.id = COALESCE(t."botId", t."memberBotId")
+    LEFT JOIN chat_groups g ON g.id = t."groupId"
+    WHERE ${filters}
+    ORDER BY m."createdAt" DESC, m.id DESC LIMIT ${limit} OFFSET ${offset}`,
+  );
 }
-export type ThreadSearchRow = HistoryRow;
-/** A page of rows; `resumeBeforeSeq` says a backend stopped looking early and where to go on. */
-export interface ThreadSearchPage {
-  rows: ThreadSearchRow[];
-  resumeBeforeSeq?: number;
+
+/**
+ * The Postgres page of the offset search: visibility for this chat, my chats or a bot's chats,
+ * candidates, kinds and dates, newest first by candidate offset.
+ */
+export async function searchChatsPage(
+  prisma: PrismaClient,
+  scope: HistoryScope,
+  page: ChatSearchPageRequest,
+): Promise<ThreadSearchRow[]> {
+  const myChats = page.scope !== "this_chat";
+  const { filters, indexed } = await historySearchFilters(prisma, scope, {
+    ...page,
+    beforeSeq: page.beforeSeq ?? Number.POSITIVE_INFINITY,
+    myChats,
+    botOnly: page.scope === "bot",
+    byOffset: true,
+  });
+  return chatsRows(prisma, filters, indexed, page.limit, page.offset);
 }
 
 /**
@@ -559,6 +572,8 @@ export async function searchHistory(
   options: {
     /** Where this chat's pages come from; Postgres (this file's own query) when omitted. */
     threadPage?: (page: ThreadSearchPageRequest) => Promise<ThreadSearchPage>;
+    /** Where the offset-paged pages come from (several queries, my chats, a bot's chats). */
+    chatsPage?: (page: ChatSearchPageRequest) => Promise<ChatSearchPage>;
   } = {},
 ) {
   // With neither query nor queries, kinds alone list the newest messages of those kinds.
@@ -633,40 +648,54 @@ export async function searchHistory(
       break;
     }
     let resume: number | undefined;
-    const batch = await (!byOffset && options.threadPage
+    let more = false;
+    let consumedTo: number | undefined;
+    const batch = await (byOffset && options.chatsPage
       ? options
-          .threadPage({
+          .chatsPage({
+            scope: botOnly ? "bot" : myChats ? "my_chats" : "this_chat",
             queries,
             kinds: input.kinds,
             botId: input.botId,
             before,
             after,
-            beforeSeq: Number.isFinite(cursor) ? cursor : undefined,
+            beforeSeq: Number.isFinite(beforeSeq) ? beforeSeq : undefined,
+            offset: scanned,
             limit: limit + 1,
           })
           .then((page) => {
-            resume = page.resumeBeforeSeq;
+            more = page.more === true;
+            if (page.consumed !== undefined) consumedTo = scanned + page.consumed;
             return page.rows;
           })
-      : messageRows(
-          prisma,
-          byOffset
-            ? Prisma.sql`
-    SELECT ${columns}, ${indexed} AS indexed, COALESCE(b.name, g.name) AS "chatName"
-    FROM messages m JOIN threads t ON t.id = m."threadId"
-    LEFT JOIN bots b ON b.id = COALESCE(t."botId", t."memberBotId")
-    LEFT JOIN chat_groups g ON g.id = t."groupId"
-    WHERE ${filters}
-    ORDER BY m."createdAt" DESC, m.id DESC LIMIT ${limit + 1} OFFSET ${scanned}`
-            : Prisma.sql`
+      : !byOffset && options.threadPage
+        ? options
+            .threadPage({
+              queries,
+              kinds: input.kinds,
+              botId: input.botId,
+              before,
+              after,
+              beforeSeq: Number.isFinite(cursor) ? cursor : undefined,
+              limit: limit + 1,
+            })
+            .then((page) => {
+              resume = page.resumeBeforeSeq;
+              return page.rows;
+            })
+        : byOffset
+          ? chatsRows(prisma, filters, indexed, limit + 1, scanned)
+          : messageRows(
+              prisma,
+              Prisma.sql`
     SELECT ${columns}, ${indexed} AS indexed
     FROM messages m JOIN threads t ON t.id = m."threadId"
     WHERE ${filters}
       ${Number.isFinite(cursor) ? Prisma.sql`AND m.seq < ${cursor}` : Prisma.empty}
     ORDER BY m.seq DESC LIMIT ${limit + 1}`,
-        ));
+            ));
     for (const row of batch) {
-      scanned += 1;
+      scanned = row.offsetAfter ?? scanned + 1;
       const text = new Set(searchTerms(historySearchText(row.blocks)));
       const matchedQueryIndexes = terms.flatMap((words, index) =>
         words.every((word) => text.has(word)) ? [index] : [],
@@ -674,8 +703,10 @@ export async function searchHistory(
       if (browsing || !row.indexed || matchedQueryIndexes.length)
         rows.push({ ...row, matchedQueryIndexes, nextOffset: scanned });
     }
-    if (batch.length <= limit && resume === undefined) break;
-    cursor = batch.length > limit ? batch.at(-1)!.seq : (resume ?? batch.at(-1)!.seq);
+    if (consumedTo !== undefined) scanned = Math.max(scanned, consumedTo);
+    if (batch.length <= limit && resume === undefined && !more) break;
+    if (!byOffset)
+      cursor = batch.length > limit ? batch.at(-1)!.seq : (resume ?? batch.at(-1)!.seq);
   }
   const attachments = await messageAttachments(prisma, scope, rows.slice(0, limit));
   const mayHint =

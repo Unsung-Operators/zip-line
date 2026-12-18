@@ -829,6 +829,9 @@ importers:
       '@rakazo/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@rakazo/dal':
+        specifier: workspace:*
+        version: link:../../packages/dal
       '@rakazo/db':
         specifier: workspace:*
         version: link:../../packages/db

@@ -7,6 +7,7 @@ import {
   attachmentMaxCount,
 } from "@rakazo/contracts";
 import { AttachmentValidationError, ClientError } from "@rakazo/core";
+import { MESSAGE_SEARCH_STORE } from "@rakazo/dal";
 import {
   IsolationError,
   LISTED_ARTIFACT,
@@ -214,7 +215,13 @@ export function contentRoutes(ctx: RouterContext) {
     },
     search: {
       query: authed.search.query.handler(async ({ context, input }) => ({
-        hits: await querySpaceSearch(deps.prisma, context.actor, input.q, context.signal),
+        hits: await querySpaceSearch(
+          deps.prisma,
+          context.actor,
+          input.q,
+          context.signal,
+          deps.dal?.store(MESSAGE_SEARCH_STORE),
+        ),
       })),
     },
     links: {
