@@ -121,7 +121,13 @@ async function readHistoryTool(ctx: RunContext, call: ToolCall) {
   if (name === "search_history") {
     const parsed = HistorySearchInputSchema.safeParse(given);
     if (!parsed.success) return call.finish({ error: argsError(parsed.error) });
-    response = await searchHistory(deps.prisma, scope, parsed.data);
+    const { messageSearch } = deps;
+    response = await searchHistory(
+      deps.prisma,
+      scope,
+      parsed.data,
+      messageSearch && { threadPage: (page) => messageSearch.searchThreadPage(scope, page) },
+    );
   } else {
     const parsed = HistoryReadInputSchema.safeParse(given);
     if (!parsed.success) return call.finish({ error: argsError(parsed.error) });
