@@ -72,7 +72,12 @@ export function createDynamoCreditWalletStore(handle: DynamoHandle): CreditWalle
           UpdateExpression: `${expression}, #entity = :entity ADD #v :one`,
           ConditionExpression: condition,
           ExpressionAttributeNames: Object.fromEntries(
-            Object.entries(NAMES).filter(([alias]) => `${expression} ${condition}`.includes(alias)),
+            Object.entries(NAMES).filter(
+              ([alias]) =>
+                alias === "#entity" ||
+                alias === "#v" ||
+                `${expression} ${condition}`.includes(alias),
+            ),
           ),
           ExpressionAttributeValues: { ":entity": ENTITY, ":one": 1, ...values },
         }),
