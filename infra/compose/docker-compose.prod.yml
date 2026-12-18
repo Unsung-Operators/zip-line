@@ -56,6 +56,7 @@ x-app-environment: &app-environment # Runtime
   WAKEUP_DRIVER: graphile
   RECONCILER_MODE:
   SWEEP_MODE:
+  ACCOUNT_ORG_BOT_MODE:
   AGENT_RUNTIME: pi
   API_URL:
   MAX_UPLOAD_SIZE_MB:

@@ -1,5 +1,6 @@
 // Operator control: computer-allowance.js grant <organization-id> <extra-usd> | status <organization-id>
 import { contentKeyProviderFromEnv, unwrapEnvFromKeyManager } from "@rakazo/adapters";
+import { createDalFromEnv, ORGANIZATION_STORE } from "@rakazo/dal";
 import { createDb, grantComputerAllowance, runAsSystem, sandboxAllowancePlan } from "@rakazo/db";
 import { loadEnv } from "../env.js";
 
@@ -27,10 +28,16 @@ const env = loadEnv();
 const { prisma, pool } = createDb(env.databaseUrl, { keyProvider: contentKeyProviderFromEnv() });
 try {
   await runAsSystem("manage an organization's computer allowance", async () => {
-    const organization = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { id: true },
-    });
+    // ACCOUNT_ORG_BOT_MODE=dal reads the organization from the DB_BACKEND store.
+    const organization =
+      process.env.ACCOUNT_ORG_BOT_MODE === "dal"
+        ? await (await createDalFromEnv({ db: prisma }))
+            .store(ORGANIZATION_STORE)
+            .get({ id: organizationId })
+        : await prisma.organization.findUnique({
+            where: { id: organizationId },
+            select: { id: true },
+          });
     if (!organization) throw new Error("No organization has that id");
     let plan = await sandboxAllowancePlan(prisma, organizationId, new Date());
     if (!plan) {
