@@ -34,6 +34,11 @@ const LAZY_NON_VENDORS = [
 ];
 // Known static imports still to make lazy. Remove an entry once its SDK loads on demand.
 const PENDING = [
+  // The worker reaches @rakazo/bus (wake timers, scheduled reconciliation) through a dynamic
+  // import, but the bundle inlines it, so its drivers' SDKs are static imports of the worker.
+  "@aws-sdk/client-scheduler",
+  "@aws-sdk/client-sns",
+  "@aws-sdk/client-sqs",
   "@chat-adapter/telegram",
   "@chat-adapter/whatsapp",
   // The wallet factory imports its module dynamically, but the bundle inlines that module,

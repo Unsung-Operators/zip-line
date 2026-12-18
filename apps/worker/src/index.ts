@@ -149,7 +149,7 @@ async function main() {
     process.env.RUN_DRAIN_ENABLED === "true" ? RUN_DRAIN_MS : 0,
   );
   const runs = new RunStarter(realtime, { signal: shutdown.signal });
-  const jobs: JobPublisher & JobQueueOrder = withWakeTimers(
+  const jobs: JobPublisher & JobQueueOrder = await withWakeTimers(
     inMemoryJobs ?? new RunJobPublisher(prisma, new GraphileJobPublisher(pool, prisma), runs),
   );
   foundation.useJobs(jobs);
