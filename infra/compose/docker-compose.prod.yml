@@ -593,6 +593,7 @@ services:
       replicas: ${RAKAZO_API_REPLICAS:-1}
     environment:
       <<: *app-environment
+      CREDIT_WALLET_MODE:
       # Sign-in, sessions, billing and inbound webhooks: API only.
       # Where the ingress forwards to: the inbound listener, never the app port.
       INGRESS_UPSTREAM_URL: http://api:${INGRESS_PORT:-3101}

@@ -394,6 +394,11 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         managedModelsAvailable: resolveDeploymentModel().configured,
         analytics,
         partnerProgram,
+        // CREDIT_WALLET_MODE=dal keeps the wallet's funding fields on the DB_BACKEND store.
+        creditWallet:
+          process.env.CREDIT_WALLET_MODE === "dal"
+            ? dal.store(dalModule.CREDIT_WALLET_STORE)
+            : undefined,
         scheduleLifecycleEmail:
           lifecycleEmailKinds.length > 0
             ? lifecycleEmailScheduler({
