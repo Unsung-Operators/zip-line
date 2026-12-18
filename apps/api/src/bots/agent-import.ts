@@ -53,6 +53,7 @@ import {
   renameRoutineSkills,
   resolveAgentImportNames,
 } from "@rakazo/core";
+import type { McpServerAssignmentStore } from "@rakazo/dal";
 import type { McpServer as McpServerRow, Prisma, PrismaClient, Routine } from "@rakazo/db";
 import {
   allowConnectedTool,
@@ -81,6 +82,8 @@ type Stored = Awaited<ReturnType<SecretStore["put"]>> | null;
  */
 export type AgentImportServices<PreparedKey = unknown> = {
   prisma: PrismaClient;
+  /** Bot-to-server assignments on the selected backend; Postgres over `prisma` when absent. */
+  mcpAssignments?: McpServerAssignmentStore;
   createBot: (
     actor: Actor,
     input: {

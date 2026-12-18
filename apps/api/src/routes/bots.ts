@@ -52,6 +52,7 @@ import {
   vaultImportOrigin,
 } from "@rakazo/contracts";
 import { ClientError, displayName } from "@rakazo/core";
+import { createPostgresMcpServerAssignmentStore, MCP_SERVER_ASSIGNMENT_STORE } from "@rakazo/dal";
 import {
   assertCanChangeBot,
   botProfileLabelsChanged,
@@ -359,25 +360,15 @@ export function botsRoutes(ctx: RouterContext) {
           maxParallelThreads: source.maxParallelThreads,
           conversationMode: conversationModeOf(source),
         });
-        const assignments = await deps.prisma.botMcpServer.findMany({
-          where: {
-            botId: source.id,
-            spaceId: context.actor.spaceId,
-            userId: context.actor.userId,
-          },
+        await (
+          deps.dal?.store(MCP_SERVER_ASSIGNMENT_STORE) ??
+          createPostgresMcpServerAssignmentStore(deps.prisma)
+        ).copyToBot({
+          spaceId: context.actor.spaceId,
+          userId: context.actor.userId,
+          fromBotId: source.id,
+          toBotId: duplicate.id,
         });
-        if (assignments.length) {
-          await deps.prisma.botMcpServer.createMany({
-            data: assignments.map((assignment) => ({
-              spaceId: context.actor.spaceId,
-              userId: context.actor.userId,
-              botId: duplicate.id,
-              serverId: assignment.serverId,
-              allowAllTools: assignment.allowAllTools,
-              allowedTools: assignment.allowedTools as Prisma.InputJsonValue,
-            })),
-          });
-        }
         return duplicate;
       }),
       reorder: authed.bots.reorder.handler(async ({ context, input }) => {
