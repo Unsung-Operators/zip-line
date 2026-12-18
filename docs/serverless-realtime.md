@@ -5,12 +5,12 @@ response streaming were not built.
 
 ## Choice
 
-| Need | How |
-| --- | --- |
-| Cost at idle | API Gateway bills per message and connection minute; nothing runs with no clients. |
+| Need                       | How                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------- |
+| Cost at idle               | API Gateway bills per message and connection minute; nothing runs with no clients.        |
 | No permanent DB connection | Connection ids and the event log live in DynamoDB. `PostgresRealtimeFanout` is untouched. |
-| Reconnect | The client resubscribes with the last event id; the server replays from the log. |
-| Auth | `$connect` runs the existing session check; each subscribe is authorised per topic. |
+| Reconnect                  | The client resubscribes with the last event id; the server replays from the log.          |
+| Auth                       | `$connect` runs the existing session check; each subscribe is authorised per topic.       |
 
 ## Pieces
 
