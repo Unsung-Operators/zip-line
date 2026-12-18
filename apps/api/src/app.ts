@@ -49,11 +49,9 @@ import {
   fetchGitHubRepo,
   GraphileJobPublisher,
   InMemoryJobQueue,
-  InMemoryRealtimeFanout,
   machineCleanupRecords,
   PiAgentRuntime,
   PiOAuthLogins,
-  PostgresRealtimeFanout,
   piSessionsRoot,
   RemoteDiskAgentHomeStore,
   RUN_DRAIN_MS,
@@ -163,6 +161,7 @@ import { mountSlackInstallCallback } from "./messaging/messaging-webhook.js";
 import { settleWithTimeout } from "./messaging/team-chat-startup.js";
 import { recordSignInEnded } from "./models/model-connect-analytics.js";
 import { apiPhoneCalls } from "./phone-calls/app-phone-calls.js";
+import { selectRealtimeFanout } from "./realtime-fanout.js";
 import type { RouterDeps } from "./router.js";
 import { createRouter, routerEnv } from "./router.js";
 import { handleHttpError } from "./rpc-errors.js";
@@ -278,14 +277,11 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   if (weakEncryptionKey) logger.warn(weakEncryptionKey);
   const foundation = await startServerFoundation({
     prisma: created.prisma,
-    realtime:
-      realtimeOverride ??
-      (created.pool
-        ? new PostgresRealtimeFanout({
-            connectionString: env.realtimeDatabaseUrl,
-            publisher: created.pool,
-          })
-        : new InMemoryRealtimeFanout()),
+    realtime: await selectRealtimeFanout({
+      override: realtimeOverride,
+      pool: created.pool,
+      realtimeDatabaseUrl: env.realtimeDatabaseUrl,
+    }),
     encryptionKey: env.encryptionKey,
     runningExperiments: env.experiments,
   });

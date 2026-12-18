@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { JobPublisher, JobQueueOrder, JobWorkerHost } from "@rakazo/adapter-kit";
 import { liveModelCatalogEnabled, unwrapEnvFromKeyManager } from "@rakazo/adapters";
+import { createBusFromEnv } from "@rakazo/bus";
 import { loadRootEnv } from "@rakazo/core/node/load-root-env";
 import { stopOnShutdownSignals } from "@rakazo/core/node/shutdown-signals";
 import { createDalFromEnv, MESSAGE_SEARCH_STORE, resolveDbBackend } from "@rakazo/dal";
@@ -36,6 +37,7 @@ import {
   createRunRuntime,
   createRunSandbox,
   createTicketChangeNotifier,
+  createWebSocketRealtimeFromEnv,
   drainRuns,
   emailProviderConfigFromEnv,
   GraphileJobPublisher,
@@ -111,10 +113,12 @@ async function main() {
   const { pool } = created;
   const foundation = await startServerFoundation({
     prisma: created.prisma,
-    realtime: new PostgresRealtimeFanout({
-      connectionString: process.env.REALTIME_DATABASE_URL ?? databaseUrl,
-      publisher: pool,
-    }),
+    realtime:
+      (await createWebSocketRealtimeFromEnv(process.env, () => createBusFromEnv(process.env))) ??
+      new PostgresRealtimeFanout({
+        connectionString: process.env.REALTIME_DATABASE_URL ?? databaseUrl,
+        publisher: pool,
+      }),
     encryptionKey: resolveEncryptionKey(process.env),
     runningExperiments: process.env.EXPERIMENTS,
   });
