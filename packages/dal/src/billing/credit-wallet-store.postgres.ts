@@ -24,14 +24,21 @@ function toWallet(row: Row): CreditWallet {
 /** Today's behaviour behind the interface: the `model_credit_accounts` row. */
 export function createPostgresCreditWalletStore(prisma: Db): CreditWalletStore {
   async function ensure(organizationId: string): Promise<CreditWallet> {
-    // An insert that skips a duplicate cannot race the way an empty-update upsert can.
-    await prisma.modelCreditAccount.createMany({
-      data: [{ organizationId }],
-      skipDuplicates: true,
-    });
-    return toWallet(
-      await prisma.modelCreditAccount.findUniqueOrThrow({ where: { organizationId } }),
-    );
+    try {
+      return toWallet(
+        await prisma.modelCreditAccount.upsert({
+          where: { organizationId },
+          create: { organizationId },
+          update: {},
+        }),
+      );
+    } catch (error) {
+      // Empty-update upserts can race; the organization primary key is the only unique constraint.
+      if ((error as { code?: string }).code !== "P2002") throw error;
+      return toWallet(
+        await prisma.modelCreditAccount.findUniqueOrThrow({ where: { organizationId } }),
+      );
+    }
   }
 
   return {
@@ -59,6 +66,7 @@ export function createPostgresCreditWalletStore(prisma: Db): CreditWalletStore {
       });
     },
     async activateFunded(organizationId, { afterPurchase }) {
+      await ensure(organizationId);
       const funded = { organizationId, balanceMicros: { gt: 0n } };
       const data = { mode: "credits", pendingCreditCheckout: false };
       const first = await prisma.modelCreditAccount.updateMany({
