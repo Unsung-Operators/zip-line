@@ -8,6 +8,8 @@ export interface ZiplineConfig {
   logRetentionDays: number;
   /** Where the web front end is served: `docker` (today's web image, default) or `s3` (S3 + CloudFront). */
   webHosting: "docker" | "s3";
+  /** Minutes between `reconciler.tick` messages (RECONCILER_MODE=scheduled); 1-5, default 5. */
+  reconcilerTickMinutes: number;
 }
 
 export const DEFAULT_ACCOUNT = "840854325365";
@@ -25,6 +27,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ZiplineConfig 
     region: env.ZIPLINE_AWS_REGION?.trim() || DEFAULT_REGION,
     logRetentionDays: Number(env.ZIPLINE_LOG_RETENTION_DAYS ?? 14) || 14,
     webHosting: readWebHosting(env.ZIPLINE_WEB_HOSTING),
+    reconcilerTickMinutes: readTickMinutes(env.ZIPLINE_RECONCILER_TICK_MINUTES),
   };
 }
 
@@ -35,4 +38,12 @@ function readWebHosting(value: string | undefined): "docker" | "s3" {
   if (v !== "docker" && v !== "s3")
     throw new Error(`ZIPLINE_WEB_HOSTING must be docker or s3: ${v}`);
   return v;
+}
+
+function readTickMinutes(value: string | undefined): number {
+  if (value === undefined || value.trim() === "") return 5;
+  const minutes = Number(value);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 5)
+    throw new Error(`ZIPLINE_RECONCILER_TICK_MINUTES must be a whole number from 1 to 5: ${value}`);
+  return minutes;
 }

@@ -39,10 +39,10 @@ function fakeDb(rows: ReturnType<typeof event>[]) {
   const db = {
     state,
     auditEventForwarding: {
-      upsert: vi.fn(async () => ({ ...state })),
-      update: vi.fn(async ({ data }: { data: Partial<typeof state> }) =>
-        Object.assign(state, data),
-      ),
+      upsert: vi.fn(async ({ update }: { update: Partial<typeof state> }) => {
+        Object.assign(state, update);
+        return { ...state };
+      }),
     },
     auditEvent: {
       findMany: vi.fn(async ({ where }: { where: { createdAt: { lt: Date }; OR?: unknown } }) =>

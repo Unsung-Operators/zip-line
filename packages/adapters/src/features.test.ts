@@ -35,3 +35,13 @@ describe("server feature flags", () => {
     );
   });
 });
+
+describe("thread tools flag", () => {
+  it("is on by default, off on its own flag, and off with sub-threads", () => {
+    expect(serverFeatureEnabled("thread_tools", {})).toBe(true);
+    expect(serverFeatureEnabled("thread_tools", { RAKAZO_FEATURE_THREAD_TOOLS: "off" })).toBe(
+      false,
+    );
+    expect(serverFeatureEnabled("thread_tools", { RAKAZO_FEATURE_SUB_THREADS: "0" })).toBe(false);
+  });
+});

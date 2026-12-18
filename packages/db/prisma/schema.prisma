@@ -3921,6 +3921,18 @@ model SpeechCost {
   @@map("speech_costs")
 }
 
+/// Operator-funded speech spent by an organization in a billing period, in micros. Written only
+/// by the DAL's SpendCapStore with one conditional statement; no relation, like `SpeechCost`.
+model SpendCapPeriod {
+  organizationId String
+  period         String
+  spentMicros    BigInt   @default(0)
+  updatedAt      DateTime @default(now())
+
+  @@id([organizationId, period])
+  @@map("spend_cap_periods")
+}
+
 model MeetingSession {
   id           String    @id @default(cuid())
   spaceId      String

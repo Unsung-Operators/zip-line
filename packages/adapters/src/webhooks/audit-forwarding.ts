@@ -1,3 +1,5 @@
+import type { AuditForwardingStore } from "@rakazo/dal";
+import { createPostgresAuditForwardingStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import {
   auditEventDto,
@@ -42,7 +44,12 @@ function isLoopback(hostname: string): boolean {
 export function createAuditLogReconciler(
   prisma: Pick<PrismaClient, "auditEvent" | "auditEventForwarding">,
   config: AuditLogConfig,
-  options: { fetch?: typeof fetch; now?: () => Date; intervalMs?: number } = {},
+  options: {
+    fetch?: typeof fetch;
+    now?: () => Date;
+    intervalMs?: number;
+    store?: AuditForwardingStore;
+  } = {},
 ): () => Promise<void> {
   const now = options.now ?? (() => new Date());
   const prune = createRetentionPruner(
@@ -52,7 +59,11 @@ export function createAuditLogReconciler(
     { now, intervalMs: options.intervalMs },
   );
   const forward = config.webhook
-    ? createAuditEventForwarder(prisma, config.webhook, { fetch: options.fetch, now })
+    ? createAuditEventForwarder(prisma, config.webhook, {
+        fetch: options.fetch,
+        now,
+        store: options.store,
+      })
     : undefined;
   return async () => {
     const results = await Promise.allSettled([prune(), forward?.()]);
@@ -69,18 +80,16 @@ export function createAuditLogReconciler(
 export function createAuditEventForwarder(
   prisma: Pick<PrismaClient, "auditEvent" | "auditEventForwarding">,
   webhook: NonNullable<AuditLogConfig["webhook"]>,
-  options: { fetch?: typeof fetch; now?: () => Date } = {},
+  options: { fetch?: typeof fetch; now?: () => Date; store?: AuditForwardingStore } = {},
 ): () => Promise<void> {
+  // Postgres over the same client unless the deployment passes its backend's store.
+  const store = options.store ?? createPostgresAuditForwardingStore(prisma);
   const send = options.fetch ?? fetch;
   const now = options.now ?? (() => new Date());
   return () =>
     runAsSystem("forward the audit log", async () => {
       const at = now();
-      const state = await prisma.auditEventForwarding.upsert({
-        where: { id: "default" },
-        create: { id: "default" },
-        update: {},
-      });
+      const state = { ...(await store.load()) };
       if (state.nextAttemptAt && state.nextAttemptAt > at) return;
       let cursor =
         state.lastCreatedAt && state.lastEventId
@@ -111,14 +120,11 @@ export function createAuditEventForwarder(
         );
         if (failure) {
           const failures = state.failures + 1;
-          await prisma.auditEventForwarding.update({
-            where: { id: "default" },
-            data: {
-              failures,
-              nextAttemptAt: new Date(
-                at.getTime() + Math.min(30_000 * 2 ** (failures - 1), MAX_BACKOFF_MS),
-              ),
-            },
+          await store.recordFailure({
+            failures,
+            nextAttemptAt: new Date(
+              at.getTime() + Math.min(30_000 * 2 ** (failures - 1), MAX_BACKOFF_MS),
+            ),
           });
           getLogger().warn("audit.event.forward_failed", {
             "audit.event.forward.failures": failures,
@@ -129,15 +135,7 @@ export function createAuditEventForwarder(
         const last = rows.at(-1)!;
         cursor = { createdAt: last.createdAt, id: last.id };
         state.failures = 0;
-        await prisma.auditEventForwarding.update({
-          where: { id: "default" },
-          data: {
-            lastCreatedAt: last.createdAt,
-            lastEventId: last.id,
-            failures: 0,
-            nextAttemptAt: null,
-          },
-        });
+        await store.recordDelivered({ createdAt: last.createdAt, id: last.id });
         if (rows.length < BATCH_SIZE) return;
       }
     });

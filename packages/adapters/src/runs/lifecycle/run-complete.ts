@@ -36,6 +36,7 @@ import {
   shouldEnqueueCompaction,
 } from "../../runtime/context/history-compaction.js";
 import { returnHelperOutcome } from "../../tasks/background-helpers.js";
+import { returnThreadTaskOutcome, THREAD_TASK_TRIGGER } from "../../tasks/thread-tasks.js";
 import type { RunContext } from "../assembly/run-context.js";
 import { redactBlocks } from "../assembly/run-messages.js";
 import {
@@ -226,6 +227,11 @@ export async function completeRun(ctx: RunContext) {
       botMessageOutcome.text,
       botMessageOutcome.intent,
     ).catch((error) => getLogger().error("bot message result return", error));
+  }
+  if (run.trigger === THREAD_TASK_TRIGGER) {
+    await returnThreadTaskOutcome(deps, run, { status: "completed", text }).catch((error) =>
+      getLogger().error("thread task result return", error),
+    );
   }
   if (run.trigger === BACKGROUND_HELPER_TRIGGER) {
     await returnHelperOutcome(deps, run, { status: "completed", text }).catch((error) =>

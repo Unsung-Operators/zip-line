@@ -1,11 +1,14 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
+import type { RunSignals } from "@rakazo/adapters";
 import {
   BusJobQueue,
   createTimerJobPublisher,
   jobFromWake,
   reconcilerTimersEnabled,
   subscribeReconcilerTriggers,
+  withReconcilerTriggers as wireReconcilerTriggers,
 } from "@rakazo/adapters";
+import type { Bus } from "@rakazo/bus";
 import { getLogger } from "@rakazo/logging";
 
 type Env = Record<string, string | undefined>;
@@ -48,8 +51,41 @@ export async function startReconciliation(
     reconciler.start();
     return { stop: async () => {} };
   }
-  const { createBusFromEnv } = await import("@rakazo/bus");
-  return subscribeReconcilerTriggers(createBusFromEnv(env), () => reconciler.reconcileOnce());
+  return subscribeReconcilerTriggers(await sharedBus(env), () => reconciler.reconcileOnce());
+}
+
+let bus: { env: Env; created: Promise<Bus> } | undefined;
+
+/** One bus per process, so the in-memory driver delivers what the publishers send to the subscribers. */
+async function sharedBus(env: Env): Promise<Bus> {
+  if (bus?.env !== env) {
+    const { createBusFromEnv } = await import("@rakazo/bus");
+    bus = { env, created: Promise.resolve(createBusFromEnv(env)) };
+  }
+  return bus.created;
+}
+
+/**
+ * `RECONCILER_MODE=scheduled`: publishes `job.enqueued` for every job enqueued through `jobs`, and
+ * returns the run signals (`run.finished`, `run.lease-expired`) for the executor. Lease expiry
+ * uses one-shot timers, so it needs `WAKE_SCHEDULER`; without one `reconciler.tick` finds it.
+ * In the default `interval` mode `jobs` comes back unchanged and there are no signals.
+ */
+export async function withReconcilerTriggers<P extends JobPublisher>(
+  jobs: P,
+  env: Env = process.env,
+): Promise<{ jobs: P; runSignals?: RunSignals }> {
+  if (reconcilerTimersEnabled(env)) return { jobs };
+  const [busInstance, { createWakeSchedulerFromEnv }] = await Promise.all([
+    sharedBus(env),
+    import("@rakazo/bus"),
+  ]);
+  return wireReconcilerTriggers(jobs, {
+    bus: busInstance,
+    createScheduler: (fire) => createWakeSchedulerFromEnv(env, fire),
+    onError: (what, error) =>
+      getLogger().warn(`reconciler trigger ${what} not published`, { error: String(error) }),
+  });
 }
 
 /**

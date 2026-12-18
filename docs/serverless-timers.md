@@ -48,8 +48,8 @@ Default behaviour is unchanged. Each new mode is chosen by an env variable (see 
 
 ## Gaps (not done here)
 
-- `apps/api/src/app.ts` still calls `reconciler?.start()` for the in-memory job queue; that queue is a single-process dev mode and ignores `RECONCILER_MODE`.
+- The in-memory job queue's reconciler in `apps/api/src/app.ts` follows `RECONCILER_MODE` (B2 follow-up); with `scheduled` it has no tick publisher, so it is for tests only.
 - The home cache/object sweeps (`home-object-store.ts`) run inside the reconciler, so they follow `RECONCILER_MODE`; a worker that is never triggered never sweeps. The hourly `rate()` tick covers this.
 - The 30-minute idle verification needs the deployed stack (E1): the Prisma pool and the reconciliation leadership lock still open connections at worker startup until the worker is Lambda-shaped.
-- The EventBridge rule that publishes `sweep.hourly` belongs in the CDK stack (C2) and is not part of this change.
+- The hourly `sweep.hourly` EventBridge rule and the `reconciler.tick` schedule are in the CDK stack; the Lambda/queue subscriptions that consume them are not (needs the deployed stack).
 - Depends on unfinished B2 (#6) being finished for a full serverless configuration, and on D1/D6 for the DynamoDB backend's job rows.

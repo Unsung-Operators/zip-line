@@ -27,6 +27,7 @@ import {
 } from "../../messaging/team-chat/team-chat-tools.tool-definition.js";
 import { filterImageReturningComputerTools } from "../../models/model-vision.js";
 import { ROUTINE_ITEMS_TOOL } from "../../routines/items/routine-items.tool-definition.js";
+import { THREAD_TOOL_NAMES } from "../../tasks/thread-tasks.js";
 import { agentConnectionTools, builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import {
   attachFileWithScreenshot,
@@ -221,6 +222,8 @@ export function selectBuiltinToolsForRun(options: {
   routineItemsEnabled?: boolean;
   /** close_thread: the server has it on, and the run is in a chat that takes sub-threads. */
   closeThreadEnabled?: boolean;
+  /** start_thread and its siblings: the server has them on, and the run is in a bot's main chat. */
+  threadToolsEnabled?: boolean;
   /** False when the bot's computer provider is unavailable (e.g. SANDBOX_PROVIDER=none). */
   computerAvailable?: boolean;
   graphicalToolsAllowed: boolean;
@@ -360,6 +363,7 @@ export function selectBuiltinToolsForRun(options: {
       (options.phoneAppUsage || tool.name !== PHONE_APP_USAGE_TOOL) &&
       (options.routineItemsEnabled || tool.name !== ROUTINE_ITEMS_TOOL) &&
       (options.closeThreadEnabled || tool.name !== CLOSE_THREAD_TOOL) &&
+      (options.threadToolsEnabled || !THREAD_TOOL_NAMES.has(tool.name)) &&
       // Already on a call, or reached through a messaging channel that cannot ring.
       ((options.phoneCallsEnabled &&
         !options.groupId &&
