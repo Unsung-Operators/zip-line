@@ -29,8 +29,15 @@ describeUsageContract(
     const second = await provision();
     const third = await provision();
     const spaceIds = [first.spaceId, second.spaceId, third.spaceId];
+    // The store runs inside the caller's context; the contract spans several spaces, so use system.
+    const inner = createPostgresUsageStore(prisma);
+    const inSystem = <T>(fn: () => Promise<T>) => runAsSystem("test usage store", fn);
     return {
-      store: createPostgresUsageStore(prisma),
+      store: {
+        append: (e) => inSystem(() => inner.append(e)),
+        listRecent: (s, l) => inSystem(() => inner.listRecent(s, l)),
+        summarize: (s) => inSystem(() => inner.summarize(s)),
+      },
       scope: { spaceId: first.spaceId, userId: first.userId },
       otherSpace: { spaceId: second.spaceId, userId: second.userId },
       otherUser: { spaceId: first.spaceId, userId: third.userId },

@@ -30,17 +30,24 @@ describeArtifactContract(
     const other = await provision();
     const store = createPostgresArtifactStore(prisma);
     const as =
-      (spaceId: string) =>
+      (spaceId: string, userId = identity.userId) =>
       <T>(fn: () => Promise<T>) =>
-        runAsTenant({ spaceId, userId: identity.userId }, fn);
+        runAsTenant({ spaceId, userId }, fn);
     const scopedTo = (spaceId: string): ArtifactStore => {
       const inTenant = as(spaceId);
       return {
         get: (s, i) => inTenant(() => store.get(s, i)),
         getMany: (s, ids) => inTenant(() => store.getMany(s, ids)),
-        listForBot: (s, b, f) => inTenant(() => store.listForBot(s, b, f)),
-        listFamily: (s, i, f) => inTenant(() => store.listFamily(s, i, f)),
-        create: (i) => inTenant(() => store.create(i)),
+        // Row-level security hides private files from everyone but their member, so a read for
+        // another viewer has to run as that viewer.
+        listForBot: (s, b, f) => as(spaceId, f.viewerUserId)(() => store.listForBot(s, b, f)),
+        listFamily: (s, i, f) => as(spaceId, f.viewerUserId)(() => store.listFamily(s, i, f)),
+        // Row-level security only lets a member write their own private files, so a file that
+        // belongs to someone else is a fixture and goes in as the system.
+        create: (i) =>
+          i.memberUserId && i.memberUserId !== identity.userId
+            ? runAsSystem("test fixture", () => store.create(i))
+            : inTenant(() => store.create(i)),
         remove: (s, i) => inTenant(() => store.remove(s, i)),
       };
     };

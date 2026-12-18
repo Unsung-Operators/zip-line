@@ -38,6 +38,16 @@ describeMcpServerContract(
         );
         return { spaceId: identity.spaceId, userId: identity.userId };
       },
+      // `mcp_servers.secretId` is a foreign key, so the secret has to exist.
+      newSecretId: async (owner) =>
+        (
+          await inSystem(() =>
+            prisma.secret.create({
+              data: { userId: owner.userId, spaceId: owner.spaceId, kind: "mcp", ciphertext: "x" },
+              select: { id: true },
+            }),
+          )
+        ).id,
     };
   },
   enabled,
