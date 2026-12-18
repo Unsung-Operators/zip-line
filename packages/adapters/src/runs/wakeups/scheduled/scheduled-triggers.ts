@@ -1,7 +1,7 @@
 import type { BackgroundJob, JobPublisher } from "@rakazo/adapter-kit";
 
 /** The slice of `@rakazo/bus`'s `Bus` the publishers need. */
-export interface TriggerPublishBus {
+interface TriggerPublishBus {
   publish(
     topic: string,
     payload: unknown,
@@ -29,7 +29,7 @@ export interface RunSignals {
   leaseCleared(runId: string): Promise<void>;
 }
 
-export interface ReconcilerTriggers extends RunSignals {
+interface ReconcilerTriggers extends RunSignals {
   /** A job was enqueued; a pass may want to look at it. Coalesced, see `throttleMs`. */
   jobEnqueued(): Promise<void>;
 }
@@ -54,7 +54,7 @@ interface TriggerSink {
   leaseExpired(runId: string): Promise<void>;
 }
 
-export type ReconcilerTriggerOptions = {
+type ReconcilerTriggerOptions = {
   /**
    * `job.enqueued` is published at most once per window per process. A reconciler pass enqueues
    * jobs itself, so without this every pass would ask for the next one.

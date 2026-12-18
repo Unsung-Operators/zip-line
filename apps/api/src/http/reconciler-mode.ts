@@ -11,7 +11,7 @@ import { getLogger } from "@rakazo/logging";
 
 type Env = Record<string, string | undefined>;
 
-export type ReconcilerMode = {
+type ReconcilerMode = {
   /** `jobs`, signalling `job.enqueued` with `RECONCILER_MODE=scheduled`. */
   jobs: JobPublisher;
   /** For the run executor's deps; absent unless `RECONCILER_MODE=scheduled`. */
