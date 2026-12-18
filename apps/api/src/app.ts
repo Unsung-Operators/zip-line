@@ -141,7 +141,7 @@ import {
   withClientIp,
 } from "./http/client-ip.js";
 import { databaseProbe, healthRoutes } from "./http/health.js";
-import { startHourlySweep } from "./http/hourly-sweep.js";
+import { startScheduledSweep } from "./http/hourly-sweep.js";
 import { trackInFlightRequests } from "./http/in-flight-requests.js";
 import { mountApiRequestBodyLimits } from "./http/request-body-limit.js";
 import { mountRpcRoute } from "./http/rpc-route.js";
@@ -623,7 +623,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   reconciler?.start();
   const stopReferralEmails =
     email && billing?.referralsEnabled && emailCopyAvailable("referral")
-      ? startHourlySweep(
+      ? await startScheduledSweep(
+          "referral-emails",
           sendReferralEmails({
             prisma,
             email,
@@ -642,7 +643,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     email &&
     billing &&
     (unwrapObjectAgentHomeStore(home) || home instanceof RemoteDiskAgentHomeStore)
-      ? startHourlySweep(
+      ? await startScheduledSweep(
+          "home-retention",
           homeRetentionSweep({
             prisma,
             email,
@@ -655,7 +657,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         )
       : undefined;
 
-  const stopOrganizationDeletions = startHourlySweep(
+  const stopOrganizationDeletions = await startScheduledSweep(
+    "organization-deletions",
     finishStalledOrganizationDeletions({
       ...spaceDeletionDeps,
       billing,

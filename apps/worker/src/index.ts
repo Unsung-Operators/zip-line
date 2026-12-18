@@ -53,6 +53,7 @@ import {
   RunJobPublisher,
   RunStarter,
   RunWorkerHost,
+  reconcilerTimersEnabled,
   resolvePiSessionRoot,
   resolveSandboxProvider,
   runRuntimeEnvFromProcess,
@@ -285,10 +286,15 @@ async function main() {
     shutdownSignal: runDrain.signal,
   });
 
+  // Without the 5 s scan timer (RECONCILER_MODE=scheduled) each reconciler trigger scans instead.
+  const runHost = new RunWorkerHost(prisma, realtime, runs, {
+    pool,
+    intervalMs: reconcilerTimersEnabled() ? undefined : 0,
+  });
   const jobHost: JobWorkerHost =
     inMemoryJobs ??
     withRunWorker(
-      new RunWorkerHost(prisma, realtime, runs, { pool }),
+      runHost,
       createReservedGraphileJobWorkerHost(pool, {
         concurrency: parsePositiveInteger(process.env.GRAPHILE_WORKER_CONCURRENCY, 4),
       }),
@@ -400,7 +406,13 @@ async function main() {
     }
   }
   if (stopping) return;
-  stopReconciliation = await startReconciliation(reconciler);
+  stopReconciliation = await startReconciliation({
+    start: () => reconciler.start(),
+    reconcileOnce: async () => {
+      if (!reconcilerTimersEnabled()) runHost.wake();
+      await reconciler.reconcileOnce();
+    },
+  });
   // Docker restarts an exited worker but not an unhealthy one. A runner that stays down while the
   // database answers gets a fresh process; during an outage the runner relaunches by itself, and
   // a restarted worker would only fail its startup against the same database.
