@@ -33,6 +33,8 @@ import {
   mcpOAuthIssuerHint,
   readBoundedResponseBytes,
 } from "@rakazo/core";
+import type { McpOAuthSessionStore } from "@rakazo/dal";
+import { createPostgresMcpOAuthSessionStore } from "@rakazo/dal";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
   personalOrOrganizationItemIn,
@@ -1077,6 +1079,8 @@ export class McpOAuthBroker {
     private readonly cleanupJobs?: SecretCleanupDeps["jobs"],
     /** Clients the operator registered for every user, keyed by authorization server. */
     private readonly defaultClients: McpOAuthDefaultClientSource = fixedMcpOAuthDefaultClients(),
+    /** Pending sign-ins; Postgres over `prisma` unless a backend is passed. */
+    private readonly sessions: McpOAuthSessionStore = createPostgresMcpOAuthSessionStore(prisma),
   ) {}
 
   /** Secrets that sit outside any user's credential and must still never be shown. */
@@ -1224,8 +1228,9 @@ export class McpOAuthBroker {
     if (actorPending >= MAX_PENDING_SESSIONS) {
       throw new McpOAuthRefusedError(TOO_MANY_PENDING);
     }
-    const activeCount = await this.prisma.mcpOAuthSession.count({
-      where: { spaceId: input.spaceId, userId: input.userId },
+    const activeCount = await this.sessions.countForActor({
+      spaceId: input.spaceId,
+      userId: input.userId,
     });
     if (activeCount >= MAX_PENDING_SESSIONS) {
       throw new McpOAuthRefusedError(TOO_MANY_PENDING);
@@ -1324,22 +1329,20 @@ export class McpOAuthBroker {
       },
       { recordId: sessionId, ephemeral: true },
     );
-    await this.prisma.mcpOAuthSession.create({
-      data: {
-        id: sessionId,
-        serverId: server.id,
-        spaceId: input.spaceId,
-        userId: input.userId,
-        endpoint: target,
-        redirectUri: input.redirectUri,
-        oauthCiphertext: sessionMaterial.ciphertext,
-        botId: input.botId ?? null,
-      },
+    await this.sessions.create({
+      id: sessionId,
+      serverId: server.id,
+      spaceId: input.spaceId,
+      userId: input.userId,
+      endpoint: target,
+      redirectUri: input.redirectUri,
+      oauthCiphertext: sessionMaterial.ciphertext,
+      botId: input.botId ?? null,
     });
     const expiry = setTimeout(() => {
       this.pending.delete(sessionId);
-      void this.prisma.mcpOAuthSession
-        .deleteMany({ where: { id: sessionId } })
+      void this.sessions
+        .discard({ id: sessionId, spaceId: input.spaceId, userId: input.userId })
         .catch(() => undefined);
     }, PENDING_TTL_MS);
     expiry.unref?.();
@@ -1383,13 +1386,11 @@ export class McpOAuthBroker {
       pending = undefined;
     }
     if (!pending) {
-      const session = await this.prisma.mcpOAuthSession.findFirst({
-        where: {
-          id: input.sessionId,
-          spaceId: input.spaceId,
-          userId: input.userId,
-          createdAt: { gte: new Date(Date.now() - PENDING_TTL_MS) },
-        },
+      const session = await this.sessions.find({
+        id: input.sessionId,
+        spaceId: input.spaceId,
+        userId: input.userId,
+        notBefore: new Date(Date.now() - PENDING_TTL_MS),
       });
       if (!session) throw new McpOAuthRefusedError(SESSION_INVALID);
       const server = await this.prisma.mcpServer.findFirst({
@@ -1448,14 +1449,12 @@ export class McpOAuthBroker {
     // retried with a replayed code; the user starts a fresh flow instead.
     this.pending.delete(input.sessionId);
     if (pending.expiry) clearTimeout(pending.expiry);
-    const consumed = await this.prisma.mcpOAuthSession.deleteMany({
-      where: {
-        id: input.sessionId,
-        spaceId: input.spaceId,
-        userId: input.userId,
-      },
+    const consumed = await this.sessions.consume({
+      id: input.sessionId,
+      spaceId: input.spaceId,
+      userId: input.userId,
     });
-    if (consumed.count !== 1) throw new McpOAuthRefusedError(SESSION_INVALID);
+    if (!consumed) throw new McpOAuthRefusedError(SESSION_INVALID);
     // The exchange sends the client secret: check it against the binding stored now, not
     // the one this flow started with, in case an overlapping flow bound the client first.
     const current = await this.prisma.mcpServer.findFirst({
@@ -1534,7 +1533,7 @@ export class McpOAuthBroker {
       }
     }
     await runAsSystem("expire abandoned MCP sign-ins in every Space", () =>
-      this.prisma.mcpOAuthSession.deleteMany({ where: { createdAt: { lt: new Date(cutoff) } } }),
+      this.sessions.sweepOlderThan(new Date(cutoff)),
     );
   }
 
@@ -1559,8 +1558,10 @@ export class McpOAuthBroker {
       )
         this.discardPending(sessionId, pending);
     }
-    await this.prisma.mcpOAuthSession.deleteMany({
-      where: { serverId: input.serverId, spaceId: input.spaceId, userId: input.userId },
+    await this.sessions.discardForServer({
+      serverId: input.serverId,
+      spaceId: input.spaceId,
+      userId: input.userId,
     });
     const server = await this.prisma.mcpServer.findFirst({
       where: { id: input.serverId, ...personalOrOrganizationItemIn(input) },
