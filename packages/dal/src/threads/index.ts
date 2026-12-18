@@ -1,4 +1,7 @@
 import { registerStore } from "../registry.js";
+import { createDynamoMainChatStore } from "./main-chat-store.dynamodb.js";
+import { MAIN_CHAT_STORE } from "./main-chat-store.js";
+import { createPostgresMainChatStore } from "./main-chat-store.postgres.js";
 import { createDynamoSubThreadStore } from "./sub-thread-store.dynamodb.js";
 import { SUB_THREAD_STORE } from "./sub-thread-store.js";
 import { createPostgresSubThreadStore } from "./sub-thread-store.postgres.js";
@@ -12,6 +15,8 @@ import { createDynamoThreadUnreadStore } from "./thread-unread-store.dynamodb.js
 import { THREAD_UNREAD_STORE } from "./thread-unread-store.js";
 import { createPostgresThreadUnreadStore } from "./thread-unread-store.postgres.js";
 
+export * from "./main-chat-store.js";
+export { createPostgresMainChatStore } from "./main-chat-store.postgres.js";
 export * from "./sub-thread-store.js";
 export { createPostgresSubThreadStore } from "./sub-thread-store.postgres.js";
 export * from "./thread-history-store.js";
@@ -62,5 +67,16 @@ registerStore(SUB_THREAD_STORE, {
   dynamodb: ({ dynamodb }) => {
     if (!dynamodb) throw new Error("SubThreadStore on dynamodb needs the DynamoDB handle.");
     return createDynamoSubThreadStore(dynamodb);
+  },
+});
+
+registerStore(MAIN_CHAT_STORE, {
+  postgres: ({ postgres }) => {
+    if (!postgres) throw new Error("MainChatStore on postgres needs the database client.");
+    return createPostgresMainChatStore(postgres);
+  },
+  dynamodb: ({ dynamodb }) => {
+    if (!dynamodb) throw new Error("MainChatStore on dynamodb needs the DynamoDB handle.");
+    return createDynamoMainChatStore(dynamodb);
   },
 });
