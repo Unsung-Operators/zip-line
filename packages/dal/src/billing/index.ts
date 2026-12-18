@@ -3,6 +3,7 @@ import { createDynamoCreditWalletStore } from "./credit-wallet-store.dynamodb.js
 import { CREDIT_WALLET_STORE } from "./credit-wallet-store.js";
 import { createPostgresCreditWalletStore } from "./credit-wallet-store.postgres.js";
 
+export * from "./credit-ledger-store.js";
 export * from "./credit-wallet-store.js";
 export { createPostgresCreditWalletStore } from "./credit-wallet-store.postgres.js";
 
