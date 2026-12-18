@@ -2851,6 +2851,7 @@ describe("computer execution leases", () => {
         botId: { in: ["bot-1"] },
         runId: { in: ["run-1"] },
         fence: 1,
+        expiresAt: { gt: new Date(0) },
       },
       data: { expiresAt: new Date(0) },
     });

@@ -57,8 +57,9 @@ export function createPostgresComputerLeaseStore(prisma: Prisma): ComputerLeaseS
         })) ?? undefined
       );
     },
-    list: (selector) =>
-      prisma.computerExecutionLease.findMany({ where: where(selector), select: COLUMNS }),
+    async list(selector) {
+      return prisma.computerExecutionLease.findMany({ where: where(selector), select: COLUMNS });
+    },
     async acquire(input) {
       const [reused] = await prisma.computerExecutionLease.updateManyAndReturn({
         where: {
@@ -114,7 +115,8 @@ export function createPostgresComputerLeaseStore(prisma: Prisma): ComputerLeaseS
     },
     async expire(selector) {
       const result = await prisma.computerExecutionLease.updateMany({
-        where: where(selector),
+        // A tombstone stays as it is, so only leases not yet expired count as changed.
+        where: { ...where(selector), expiresAt: { gt: new Date(0) } },
         data: { expiresAt: new Date(0) },
       });
       return result.count;

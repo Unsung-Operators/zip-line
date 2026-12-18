@@ -1,4 +1,4 @@
-import { createDb, provisionMessagingIdentity, runAsSystem } from "@rakazo/db";
+import { asSystem, createDb, provisionMessagingIdentity, runAsSystem } from "@rakazo/db";
 import { afterAll } from "vitest";
 import { describeMcpServerContract } from "../contract/mcp-server-contract.js";
 import { createPostgresMcpServerStore } from "./mcp-server-store.postgres.js";
@@ -29,6 +29,15 @@ describeMcpServerContract(
         listForOwner: (i) => inSystem(() => store.listForOwner(i)),
         update: (i) => inSystem(() => store.update(i)),
       },
+      newSecret: async (owner) =>
+        (
+          await inSystem(() =>
+            asSystem(prisma).secret.create({
+              data: { ...owner, kind: "mcp_header", ciphertext: "test" },
+              select: { id: true },
+            }),
+          )
+        ).id,
       newOwner: async () => {
         const identity = await inSystem(() =>
           provisionMessagingIdentity(prisma, {
