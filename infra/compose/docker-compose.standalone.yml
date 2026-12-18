@@ -187,7 +187,9 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://rakazo_app:${POSTGRES_APP_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-rakazo}
       REALTIME_DATABASE_URL:
+      DYNAMODB_TABLE:
       REALTIME_DRIVER:
+      REALTIME_TICKET_SECRET:
       REALTIME_WS_ENDPOINT:
       DB_POOL_MAX:
       DATA_DIR: /data
@@ -560,6 +562,7 @@ services:
       https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
       no_proxy: ${no_proxy:-${NO_PROXY:-}}
       RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS:
+      REALTIME_WS_URL:
       INGRESS_UPSTREAM_URL: http://api:${INGRESS_PORT:-3101}
       API_HOST: 0.0.0.0
       API_PORT:
@@ -685,7 +688,9 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://rakazo_app:${POSTGRES_APP_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-rakazo}
       REALTIME_DATABASE_URL:
+      DYNAMODB_TABLE:
       REALTIME_DRIVER:
+      REALTIME_TICKET_SECRET:
       REALTIME_WS_ENDPOINT:
       DB_POOL_MAX:
       DATA_DIR: /data

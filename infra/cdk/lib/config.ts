@@ -8,6 +8,8 @@ export interface ZiplineConfig {
   logRetentionDays: number;
   /** Where the web front end is served: `docker` (today's web image, default) or `s3` (S3 + CloudFront). */
   webHosting: "docker" | "s3";
+  /** Directory holding the bundled socket Lambda (`scripts/build-socket.mjs`); unset keeps the placeholder. */
+  socketCodeDir?: string;
 }
 
 export const DEFAULT_ACCOUNT = "840854325365";
@@ -25,6 +27,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ZiplineConfig 
     region: env.ZIPLINE_AWS_REGION?.trim() || DEFAULT_REGION,
     logRetentionDays: Number(env.ZIPLINE_LOG_RETENTION_DAYS ?? 14) || 14,
     webHosting: readWebHosting(env.ZIPLINE_WEB_HOSTING),
+    ...(env.ZIPLINE_SOCKET_CODE_DIR?.trim()
+      ? { socketCodeDir: env.ZIPLINE_SOCKET_CODE_DIR.trim() }
+      : {}),
   };
 }
 

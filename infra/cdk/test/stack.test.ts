@@ -99,3 +99,50 @@ test("ZIPLINE_WEB_HOSTING=s3 adds a private bucket behind CloudFront with OAC an
 test("ZIPLINE_WEB_HOSTING rejects unknown values", () => {
   assert.throws(() => buildApp({ ZIPLINE_WEB_HOSTING: "ftp" }), /docker or s3/);
 });
+
+test("socket API routes $connect, $disconnect and $default to the socket Lambda", () => {
+  const { template: t } = template();
+  const routes = Object.values(t.findResources("AWS::ApiGatewayV2::Route")).map(
+    (r) => (r as { Properties: { RouteKey: string } }).Properties.RouteKey,
+  );
+  for (const key of ["$connect", "$disconnect", "$default"]) assert.ok(routes.includes(key), key);
+});
+
+test("socket Lambda gets the realtime settings, with the ticket secret as a dynamic reference", () => {
+  const { template: t } = template();
+  const fns = Object.values(t.findResources("AWS::Lambda::Function")) as {
+    Properties: { FunctionName?: string; Environment?: { Variables: Record<string, unknown> } };
+  }[];
+  const socket = fns.find((f) => f.Properties.FunctionName === "zipline-nonprod-socket");
+  const vars = socket?.Properties.Environment?.Variables ?? {};
+  assert.ok(vars.DYNAMODB_TABLE);
+  assert.ok(vars.REALTIME_WS_ENDPOINT);
+  assert.match(JSON.stringify(vars.REALTIME_TICKET_SECRET), /resolve:secretsmanager/);
+  t.hasResourceProperties("AWS::SecretsManager::Secret", {
+    Name: "zipline-nonprod-realtime-ticket",
+  });
+  // Only the socket Lambda needs the ticket secret.
+  for (const f of fns) {
+    if (f !== socket)
+      assert.equal(f.Properties.Environment?.Variables.REALTIME_TICKET_SECRET, undefined);
+  }
+});
+
+test("socket Lambda may manage connections and write the main table", () => {
+  const { template: t } = template();
+  const policies = JSON.stringify(t.findResources("AWS::IAM::Policy"));
+  assert.match(policies, /execute-api:ManageConnections/);
+  assert.match(policies, /dynamodb:PutItem/);
+});
+
+test("ZIPLINE_SOCKET_CODE_DIR swaps the placeholder for a bundled asset", () => {
+  const { template: t } = template({ ZIPLINE_SOCKET_CODE_DIR: "test" });
+  const fns = Object.values(t.findResources("AWS::Lambda::Function")) as {
+    Properties: { FunctionName?: string; Code: { ZipFile?: string; S3Key?: string } };
+  }[];
+  const socket = fns.find((f) => f.Properties.FunctionName === "zipline-nonprod-socket");
+  assert.equal(socket?.Properties.Code.ZipFile, undefined);
+  assert.ok(socket?.Properties.Code.S3Key);
+  const api = fns.find((f) => f.Properties.FunctionName === "zipline-nonprod-api");
+  assert.ok(api?.Properties.Code.ZipFile);
+});

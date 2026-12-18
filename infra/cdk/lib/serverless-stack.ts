@@ -12,6 +12,7 @@ import {
   Stack,
   aws_s3 as s3,
   aws_scheduler as scheduler,
+  aws_secretsmanager as secretsmanager,
   aws_sns as sns,
   aws_lambda_event_sources as sources,
   aws_sqs as sqs,
@@ -131,7 +132,13 @@ export class ZiplineServerlessStack extends Stack {
     }
 
     // --- Lambdas (placeholders until #13/#14/#7 ship real code) -------------------------------
-    const fn = (id: string, role: string, memorySize: number, timeout: Duration) => {
+    const fn = (
+      id: string,
+      role: string,
+      memorySize: number,
+      timeout: Duration,
+      code: lambda.Code = lambda.Code.fromInline(PLACEHOLDER_HANDLER),
+    ) => {
       const functionName = `${name}-${role}`;
       const logGroup = new logs.LogGroup(this, `${id}Logs`, {
         logGroupName: `/aws/lambda/${functionName}`,
@@ -143,7 +150,7 @@ export class ZiplineServerlessStack extends Stack {
         runtime: lambda.Runtime.NODEJS_22_X,
         architecture: lambda.Architecture.ARM_64,
         handler: "index.handler",
-        code: lambda.Code.fromInline(PLACEHOLDER_HANDLER),
+        code,
         memorySize,
         timeout,
         logGroup,
@@ -162,9 +169,23 @@ export class ZiplineServerlessStack extends Stack {
     bus.grantPublish(api);
     payloads.grantReadWrite(api);
 
-    const socket = fn("Socket", "socket", 256, Duration.seconds(10));
+    // The socket Lambda runs the real router (#7) once ZIPLINE_SOCKET_CODE_DIR points at the
+    // bundle; the realtime stores keep connection ids and the event log in the main table.
+    const socket = fn(
+      "Socket",
+      "socket",
+      256,
+      Duration.seconds(10),
+      config.socketCodeDir ? lambda.Code.fromAsset(config.socketCodeDir) : undefined,
+    );
     connections.grantReadWriteData(socket);
-    table.grantReadData(socket);
+    table.grantReadWriteData(socket);
+    // The API signs sign-in tickets with this secret and the socket Lambda verifies them.
+    // Read the same value from Secrets Manager for the API's REALTIME_TICKET_SECRET.
+    const ticketSecret = new secretsmanager.Secret(this, "RealtimeTicketSecret", {
+      secretName: `${name}-realtime-ticket`,
+      generateSecretString: { excludePunctuation: true, passwordLength: 48 },
+    });
 
     const executors = {} as Record<SizeTier, lambda.Function>;
     for (const [tier, memory] of Object.entries(SIZE_TIERS) as [SizeTier, number][]) {
@@ -212,6 +233,11 @@ export class ZiplineServerlessStack extends Stack {
     for (const f of [worker, socket, ...Object.values(executors)]) {
       webSocketApi.grantManageConnections(f);
     }
+    const managementEndpoint = `https://${webSocketApi.apiId}.execute-api.${config.region}.${this.urlSuffix}/${config.stage}`;
+    socket.addEnvironment("DYNAMODB_TABLE", table.tableName);
+    socket.addEnvironment("REALTIME_WS_ENDPOINT", managementEndpoint);
+    // A CloudFormation dynamic reference: resolved at deploy time, never written to the template.
+    socket.addEnvironment("REALTIME_TICKET_SECRET", ticketSecret.secretValue.unsafeUnwrap());
 
     // --- Routines: EventBridge Scheduler one-shots (#8) ---------------------------------------
     const scheduleGroup = new scheduler.CfnScheduleGroup(this, "ScheduleGroup", {
@@ -253,6 +279,8 @@ export class ZiplineServerlessStack extends Stack {
 
     new CfnOutput(this, "HttpApiUrl", { value: this.httpApi.apiEndpoint });
     new CfnOutput(this, "WebSocketUrl", { value: this.webSocketStage.url });
+    new CfnOutput(this, "RealtimeManagementEndpoint", { value: managementEndpoint });
+    new CfnOutput(this, "RealtimeTicketSecretArn", { value: ticketSecret.secretArn });
     new CfnOutput(this, "BusTopicArn", { value: bus.topicArn });
     new CfnOutput(this, "TableName", { value: table.tableName });
   }
