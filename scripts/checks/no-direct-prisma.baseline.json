@@ -365,6 +365,7 @@
   "packages/adapters/src/tasks/public-task.ts",
   "packages/adapters/src/tasks/task-callbacks.ts",
   "packages/adapters/src/tasks/task-catalog.ts",
+  "packages/adapters/src/tasks/thread-tasks.ts",
   "packages/adapters/src/tasks/ticket-context.ts",
   "packages/adapters/src/tasks/ticket-tools.ts",
   "packages/adapters/src/tasks/ticket-wake.ts",

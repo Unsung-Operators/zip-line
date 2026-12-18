@@ -18,6 +18,12 @@ import {
 } from "../../tasks/scratchpad-tools.js";
 import { taskCatalogFromTool } from "../../tasks/task-catalog.js";
 import {
+  listThreadsFromTool,
+  readThreadFromTool,
+  sendToThreadFromTool,
+  startThreadFromTool,
+} from "../../tasks/thread-tasks.js";
+import {
   commentTicket,
   createTicket,
   getTicket,
@@ -116,6 +122,42 @@ export const taskTools: ToolHandlers = {
         },
         call.args,
       ),
+    );
+  },
+  async start_thread(ctx, call) {
+    const { args } = call;
+    return call.finish(
+      await startThreadFromTool(ctx, {
+        title: String(args.title ?? ""),
+        prompt: redactSecrets(String(args.prompt ?? ""), ctx.secrets),
+        key: typeof args.key === "string" ? args.key : undefined,
+        effectKey: call.effectKey,
+      }),
+    );
+  },
+  async list_threads(ctx, call) {
+    return call.finish(
+      await listThreadsFromTool(ctx, { includeClosed: Boolean(call.args.includeClosed) }),
+    );
+  },
+  async send_to_thread(ctx, call) {
+    const { args } = call;
+    return call.finish(
+      await sendToThreadFromTool(ctx, {
+        threadId: String(args.threadId ?? ""),
+        message: redactSecrets(String(args.message ?? ""), ctx.secrets),
+        effectKey: call.effectKey,
+      }),
+    );
+  },
+  async read_thread(ctx, call) {
+    const { args } = call;
+    return call.finish(
+      await readThreadFromTool(ctx, {
+        threadId: String(args.threadId ?? ""),
+        limit: typeof args.limit === "number" ? args.limit : undefined,
+        before: typeof args.before === "number" ? args.before : undefined,
+      }),
     );
   },
   async scratchpad_list(ctx, call) {

@@ -6,6 +6,8 @@ import {
   CfnOutput,
   Duration,
   aws_dynamodb as dynamodb,
+  aws_events as events,
+  aws_events_targets as eventTargets,
   aws_iam as iam,
   aws_apigatewayv2_integrations as integrations,
   aws_lambda as lambda,
@@ -274,6 +276,64 @@ export class ZiplineServerlessStack extends Stack {
       );
     }
 
+    // --- Reconciler and sweep triggers (B2 follow-up, B5) -------------------------------------
+    // Names match the bus driver: topic `reconciler.tick` is the SNS topic `<prefix>reconciler-tick`
+    // (BUS_NAME_PREFIX=<name>-). Workers subscribe their own queues to these topics.
+    const tickTopic = new sns.Topic(this, "ReconcilerTickTopic", {
+      topicName: `${name}-reconciler-tick`,
+    });
+    const sweepTopic = new sns.Topic(this, "SweepHourlyTopic", {
+      topicName: `${name}-sweep-hourly`,
+    });
+    // Published by the application (see apps/worker serverless-timers and apps/api reconciler-mode).
+    for (const topic of ["run.finished", "run.lease-expired", "job.enqueued"]) {
+      const trigger = new sns.Topic(
+        this,
+        `Trigger${topic.replace(/(^|[.-])(\w)/g, (_m, _a, c: string) => c.toUpperCase())}Topic`,
+        {
+          topicName: `${name}-${topic.replace(/\./g, "-")}`,
+        },
+      );
+      for (const f of [api, worker, ...Object.values(executors)]) trigger.grantPublish(f);
+    }
+    // The bus envelope the subscribers unpack: a fixed id and key, no payload.
+    const triggerEnvelope = (topic: string) =>
+      JSON.stringify({ id: topic, idempotencyKey: topic, payload: {} });
+    const tickGroup = new scheduler.CfnScheduleGroup(this, "TickScheduleGroup", {
+      name: `${name}-ticks`,
+    });
+    const tickRole = new iam.Role(this, "TickSchedulerRole", {
+      roleName: `${name}-tick-scheduler`,
+      assumedBy: new iam.ServicePrincipal("scheduler.amazonaws.com", {
+        conditions: { StringEquals: { "aws:SourceAccount": config.account } },
+      }),
+    });
+    tickTopic.grantPublish(tickRole);
+    new scheduler.CfnSchedule(this, "ReconcilerTickSchedule", {
+      name: `${name}-reconciler-tick`,
+      groupName: tickGroup.name,
+      description: "Publishes reconciler.tick; each message runs one reconciliation pass.",
+      scheduleExpression: `rate(${config.reconcilerTickMinutes} ${
+        config.reconcilerTickMinutes === 1 ? "minute" : "minutes"
+      })`,
+      flexibleTimeWindow: { mode: "OFF" },
+      target: {
+        arn: tickTopic.topicArn,
+        roleArn: tickRole.roleArn,
+        input: triggerEnvelope("reconciler.tick"),
+      },
+    }).addDependency(tickGroup);
+    new events.Rule(this, "SweepHourlyRule", {
+      ruleName: `${name}-sweep-hourly`,
+      description: "Publishes sweep.hourly; each message runs the hourly API sweeps once.",
+      schedule: events.Schedule.rate(Duration.hours(1)),
+      targets: [
+        new eventTargets.SnsTopic(sweepTopic, {
+          message: events.RuleTargetInput.fromText(triggerEnvelope("sweep.hourly")),
+        }),
+      ],
+    });
+
     if (config.webHosting === "s3") {
       new ZiplineWeb(this, "Web", {
         name,
@@ -286,6 +346,8 @@ export class ZiplineServerlessStack extends Stack {
     new CfnOutput(this, "WebSocketUrl", { value: this.webSocketStage.url });
     new CfnOutput(this, "RealtimeGrantSecretArn", { value: grantSecret.secretArn });
     new CfnOutput(this, "BusTopicArn", { value: bus.topicArn });
+    new CfnOutput(this, "ReconcilerTickTopicArn", { value: tickTopic.topicArn });
+    new CfnOutput(this, "SweepHourlyTopicArn", { value: sweepTopic.topicArn });
     new CfnOutput(this, "TableName", { value: table.tableName });
   }
 }

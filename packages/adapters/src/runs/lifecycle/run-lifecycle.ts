@@ -183,6 +183,7 @@ export async function renewRunLease(
   workerId: string,
   fence: number,
 ): Promise<boolean> {
+  const leaseExpiresAt = new Date(Date.now() + 5 * 60_000);
   const renewed = await deps.prisma.run.updateMany({
     where: {
       id: runId,
@@ -190,8 +191,9 @@ export async function renewRunLease(
       leaseOwner: workerId,
       leaseFence: fence,
     },
-    data: { leaseExpiresAt: new Date(Date.now() + 5 * 60_000) },
+    data: { leaseExpiresAt },
   });
+  if (renewed.count === 1) await deps.runSignals?.leaseArmed(runId, leaseExpiresAt);
   return renewed.count === 1;
 }
 
@@ -494,6 +496,7 @@ export async function claimRun(
     where: { id: run.id },
   });
   if (current.status !== "leased") return undefined;
+  if (current.leaseExpiresAt) await deps.runSignals?.leaseArmed(run.id, current.leaseExpiresAt);
   assertTransition(current.status as RunStatus, "running");
   const started = await deps.prisma.run.updateMany({
     where: {
@@ -705,6 +708,9 @@ export async function finishRunAttempt(
     })
     .catch(() => undefined);
   await settleHelpers();
+  // Last, so a pass triggered here sees the run row and the released computer as they now are.
+  await deps.runSignals?.leaseCleared(runId);
+  await deps.runSignals?.runFinished(runId);
 }
 
 /** Whether a run this attempt could not finalize is over for this worker: it

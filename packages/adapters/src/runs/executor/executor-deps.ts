@@ -81,6 +81,8 @@ export interface ExecutorDeps {
   dataDir?: string;
   notifications?: NotificationProvider;
   jobs: JobPublisher;
+  /** RECONCILER_MODE=scheduled: tells the reconciler when a run ends or its lease is armed. */
+  runSignals?: import("../wakeups/scheduled/scheduled-triggers.js").RunSignals;
   /** Publishes board-change signals and wakes ticket owners; absent disables both. */
   onTicketChange?: TicketChangeNotifier;
   /** Labs features this deployment turns on for every account. */

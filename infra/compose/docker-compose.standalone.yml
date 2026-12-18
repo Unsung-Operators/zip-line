@@ -252,6 +252,7 @@ services:
       EMAIL_REPLY_TO:
       EMAIL_COPY_DIR: ${EMAIL_COPY_DIR:-/app/email-copy}
       RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP:
+      RAKAZO_THREAD_TOOLS_MAX_OPEN:
       EXPO_ACCESS_TOKEN:
       APNS_VOIP_KEY_ID:
       APNS_VOIP_TEAM_ID:
@@ -564,6 +565,7 @@ services:
       https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
       no_proxy: ${no_proxy:-${NO_PROXY:-}}
       RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS:
+      CREDIT_WALLET_MODE:
       INGRESS_UPSTREAM_URL: http://api:${INGRESS_PORT:-3101}
       API_HOST: 0.0.0.0
       API_PORT:
@@ -753,6 +755,7 @@ services:
       EMAIL_REPLY_TO:
       EMAIL_COPY_DIR: ${EMAIL_COPY_DIR:-/app/email-copy}
       RAKAZO_SECRETS_ALLOW_PRIVATE_HTTP:
+      RAKAZO_THREAD_TOOLS_MAX_OPEN:
       EXPO_ACCESS_TOKEN:
       APNS_VOIP_KEY_ID:
       APNS_VOIP_TEAM_ID:

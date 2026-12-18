@@ -6,6 +6,7 @@ import { createPostgresLocks } from "./postgres/locks.js";
 import { createDalFromParts } from "./registry.js";
 import type { Dal } from "./types.js";
 
+export * from "./billing/index.js";
 export * from "./computers/index.js";
 export * from "./config.js";
 export * from "./dynamodb/client.js";
@@ -28,10 +29,12 @@ export { createDynamoRunLeaseStore } from "./runs/run-lease-store.dynamodb.js";
 export { createPostgresRunLeaseStore } from "./runs/run-lease-store.postgres.js";
 export * from "./search/index.js";
 export * from "./spaces/index.js";
+export * from "./speech/index.js";
 export * from "./tasks/index.js";
 export * from "./threads/index.js";
 export * from "./types.js";
 export * from "./usage/index.js";
+export * from "./webhooks/index.js";
 
 /**
  * Builds the DAL for the backend `DB_BACKEND` selects. Postgres (default) needs the app's `Db`;

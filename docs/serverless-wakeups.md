@@ -16,8 +16,26 @@ Part of the AWS serverless epic (B2). Everything here is off by default.
 
 See `docs/serverless-routines.md` for routines.
 
-Not covered yet: transactional enqueues (`enqueueIn`) stay on the database queue; infra for the
-schedule group, role and tick schedule; publishers for the three trigger topics.
+Trigger publishers (`RECONCILER_MODE=scheduled` only; in `interval` mode nothing is wrapped):
+
+- `reconciler.tick`: published by an EventBridge Scheduler `rate()` schedule in the CDK stack
+  (`ZIPLINE_RECONCILER_TICK_MINUTES`, 1-5, default 5). It is the backstop for every lost signal.
+- `job.enqueued`: the worker's and API's job publisher signals it after each stored enqueue, at most
+  once per 2 s per process, so a pass that enqueues jobs does not trigger itself in a loop.
+- `run.finished`: published when a run attempt ends (`finishRunAttempt`) for any outcome.
+- `run.lease-expired`: claiming or renewing a run lease arms a one-shot timer (needs
+  `WAKE_SCHEDULER`) one second past the expiry; a renewal moves it, ending the attempt deletes it.
+  Without a wake scheduler the tick finds expired leases instead. The fired timer's target must
+  route payloads with `trigger: "run.lease-expired"` to `triggerFromWake` (stack work, item 5).
+- A failed publish is logged and never fails the run or the enqueue.
+- Bus names: SNS and SQS reject dots, so the AWS bus driver maps `reconciler.tick` to
+  `<prefix>reconciler-tick` (also queues). CDK creates the five trigger topics and `sweep.hourly`'s
+  hourly EventBridge rule with the same names.
+- `WAKEUP_DRIVER=memory` in the API follows `RECONCILER_MODE` too. With `scheduled` it runs a pass per
+  in-process trigger; nothing publishes `reconciler.tick` there, so it is for tests.
+
+Not covered yet: transactional enqueues (`enqueueIn`) stay on the database queue; the Lambda that
+receives fired timers; subscribing worker queues in the stack.
 
 ## Event-driven job dispatch (B1)
 

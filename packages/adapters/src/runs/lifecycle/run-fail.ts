@@ -29,6 +29,7 @@ import { pauseRoutineAfterRepeatedFailures } from "../../routines/routine-failur
 import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js";
 import { rejectedRequestsOf } from "../../runtime/provider-request-shape.js";
 import { returnHelperOutcome } from "../../tasks/background-helpers.js";
+import { returnThreadTaskOutcome, THREAD_TASK_TRIGGER } from "../../tasks/thread-tasks.js";
 import { BrowserEgressUnavailableError } from "../assembly/run-browser-routing.js";
 import {
   computerNeedsRecovery,
@@ -236,6 +237,11 @@ export async function failRun(
       "status",
       { forceUnread: true, failed: true },
     ).catch((returnError) => getLogger().error("bot message failure return", returnError));
+  }
+  if (run.trigger === THREAD_TASK_TRIGGER) {
+    await returnThreadTaskOutcome(deps, run, { status: "failed", text: message }).catch(
+      (returnError) => getLogger().error("thread task failure return", returnError),
+    );
   }
   if (run.trigger === BACKGROUND_HELPER_TRIGGER) {
     await returnHelperOutcome(deps, run, { status: "failed", text: message }).catch((returnError) =>

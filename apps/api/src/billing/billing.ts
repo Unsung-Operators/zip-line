@@ -36,6 +36,8 @@ import {
   TRIAL_DAYS,
 } from "@rakazo/contracts";
 import { ClientError, retry } from "@rakazo/core";
+import type { CreditWalletStore } from "@rakazo/dal";
+import { createPostgresCreditWalletStore } from "@rakazo/dal";
 import type { BillingAccount, PrismaClient } from "@rakazo/db";
 import {
   activeFreeByokTier,
@@ -179,8 +181,11 @@ export function createBillingService(deps: {
   analytics?: ProductAnalytics;
   partnerProgram?: PartnerProgram;
   scheduleLifecycleEmail?: ScheduleLifecycleEmail;
+  /** The wallet's funding fields; Postgres over `prisma` without it, as before the DAL. */
+  creditWallet?: CreditWalletStore;
 }): BillingService {
   const { prisma, provider } = deps;
+  const wallet = deps.creditWallet ?? createPostgresCreditWalletStore(prisma);
   const appUrl = `${deps.webOrigin}/app`;
   const returnUrl = `${deps.webOrigin}${BILLING_RETURN_PATH}`;
   const nativeReturnUrl = (client: BillingClient) =>
@@ -255,18 +260,10 @@ export function createBillingService(deps: {
         const added = await syncCreditPurchases(prisma, account.organizationId, () =>
           listCreditPurchases(customerId),
         );
-        const funded = { organizationId: account.organizationId, balanceMicros: { gt: 0n } };
-        const data = { mode: "credits", pendingCreditCheckout: false };
-        const first = await prisma.modelCreditAccount.updateMany({
-          where: { ...funded, mode: null },
-          data,
+        const { firstActivation } = await wallet.activateFunded(account.organizationId, {
+          afterPurchase: Boolean(added),
         });
-        if (added)
-          await prisma.modelCreditAccount.updateMany({
-            where: { ...funded, pendingCreditCheckout: true },
-            data,
-          });
-        if (first.count > 0)
+        if (firstActivation)
           await bestEffort(
             "credits connect analytics",
             reportCreditsConnected(account.organizationId),
@@ -624,13 +621,7 @@ export function createBillingService(deps: {
         !hasModelAccess({ ...account, mode: "byok" }, subscription?.status ?? null)
       )
         return { ok: true, ...(await byokCheckout(actor, organizationId, client, interval, tier)) };
-      await prisma.modelCreditAccount.update({
-        where: { organizationId },
-        data: {
-          mode: funding === "byok" ? "byok" : account.balanceMicros > 0n ? "credits" : null,
-          pendingCreditCheckout: false,
-        },
-      });
+      await wallet.chooseFunding(organizationId, funding);
       return { ok: true };
     },
 
@@ -649,10 +640,7 @@ export function createBillingService(deps: {
             cancelUrl: nativeReturnUrl(client) ?? `${appUrl}?billing=canceled`,
           }),
         );
-        await prisma.modelCreditAccount.update({
-          where: { organizationId },
-          data: { pendingCreditCheckout: true },
-        });
+        await wallet.markCheckoutPending(organizationId);
         if (input.monthly)
           deps.analytics?.capture(actor.userId, {
             name: "checkout_opened",

@@ -28,6 +28,14 @@ type AwsBusOptions = {
 
 type Wire = Message & { MessageAttributes?: Record<string, { StringValue?: string }> };
 
+/**
+ * SNS and SQS names allow only letters, digits, hyphens and underscores (plus a `.fifo` suffix),
+ * so a dotted topic such as `reconciler.tick` becomes `reconciler-tick`. CDK names its topics the same way.
+ */
+export function awsName(name: string): string {
+  return name.replace(/[^0-9a-zA-Z_-]/g, "-");
+}
+
 export function createAwsBus(options: AwsBusOptions): Bus {
   const { sns, sqs, payloads } = options;
   const prefix = options.namePrefix ?? "";
@@ -36,8 +44,10 @@ export function createAwsBus(options: AwsBusOptions): Bus {
   const topicArns = new Map<string, string>();
   const stops = new Set<() => Promise<void>>();
 
-  const topicName = (topic: string) => `${prefix}${topic}${fifoTopics.has(topic) ? ".fifo" : ""}`;
-  const queueName = (queue: string, fifo: boolean) => `${prefix}${queue}${fifo ? ".fifo" : ""}`;
+  const topicName = (topic: string) =>
+    `${awsName(`${prefix}${topic}`)}${fifoTopics.has(topic) ? ".fifo" : ""}`;
+  const queueName = (queue: string, fifo: boolean) =>
+    `${awsName(`${prefix}${queue}`)}${fifo ? ".fifo" : ""}`;
 
   async function topicArn(topic: string): Promise<string> {
     const cached = topicArns.get(topic);
