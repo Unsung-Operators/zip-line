@@ -23,6 +23,7 @@
     "wrap-env": "tsx src/cli/wrap-env.ts"
   },
   "dependencies": {
+    "@rakazo/bus": "workspace:*",
     "@hono/node-server": "2.1.11",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@orpc/server": "1.16.2",
