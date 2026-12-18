@@ -8,17 +8,13 @@ import {
 } from "@rakazo/contracts";
 import { AttachmentValidationError, ClientError } from "@rakazo/core";
 import { MESSAGE_SEARCH_STORE } from "@rakazo/dal";
-import {
-  IsolationError,
-  LISTED_ARTIFACT,
-  memberVisibleWhere,
-  readUsageBreakdown,
-} from "@rakazo/db";
+import { HIDDEN_ARTIFACT_MIME_TYPES, IsolationError, readUsageBreakdown } from "@rakazo/db";
 import { requireIdentityConfirmation } from "../auth/identity-confirmation.js";
 import { presentUsageSummary, usageStore } from "../billing/usage-summary.js";
 import { exportBotManifest } from "../bots/bot-export.js";
 import { markUpArtifact } from "../content/artifact-markup.js";
 import {
+  artifactRecords,
   createOwnedArtifact,
   deleteArtifactFamily,
   getOwnedArtifact,
@@ -38,14 +34,9 @@ export function contentRoutes(ctx: RouterContext) {
     artifacts: {
       list: authed.artifacts.list.handler(async ({ context, input }) => {
         await repos.getBot(context.actor, input.botId);
-        const rows = await deps.prisma.artifact.findMany({
-          where: {
-            botId: input.botId,
-            groupId: null,
-            spaceId: context.actor.spaceId,
-            AND: [memberVisibleWhere(context.actor.userId)],
-            ...LISTED_ARTIFACT,
-          },
+        const rows = await artifactRecords(deps).listForBot(context.actor.spaceId, input.botId, {
+          viewerUserId: context.actor.userId,
+          excludeMimeTypes: HIDDEN_ARTIFACT_MIME_TYPES,
         });
         return rows.map((row) => ({
           id: row.id,

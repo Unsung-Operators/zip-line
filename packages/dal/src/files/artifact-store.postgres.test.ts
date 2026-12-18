@@ -38,6 +38,8 @@ describeArtifactContract(
       return {
         get: (s, i) => inTenant(() => store.get(s, i)),
         getMany: (s, ids) => inTenant(() => store.getMany(s, ids)),
+        listForBot: (s, b, f) => inTenant(() => store.listForBot(s, b, f)),
+        listFamily: (s, i, f) => inTenant(() => store.listFamily(s, i, f)),
         create: (i) => inTenant(() => store.create(i)),
         remove: (s, i) => inTenant(() => store.remove(s, i)),
       };
