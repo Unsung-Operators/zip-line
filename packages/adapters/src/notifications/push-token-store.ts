@@ -1,6 +1,6 @@
+import type { PushRegistrationStore } from "@rakazo/dal";
+import { createPostgresPushRegistrationStore, PushSessionEndedError } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
-import { runAsSystem, withTransactionRetry } from "@rakazo/db";
-import { advisoryLock } from "../locks/advisory-lock.js";
 import { credentialDigest } from "../secrets/credential-digest.js";
 import { EncryptedSecretStore } from "../secrets/secrets.js";
 
@@ -45,20 +45,28 @@ export interface PushTokenStore {
   endSession(userId: string, sessionId: string, nextSessionId?: string): Promise<void>;
 }
 
-export class PushSessionEndedError extends Error {
-  constructor() {
-    super("Push session ended");
-  }
-}
+export { PushSessionEndedError };
 
+const sealContext = (operationId: string, userId: string) => ({
+  operationId,
+  traceId: operationId,
+  spaceId: "",
+  userId,
+  signal: new AbortController().signal,
+});
+
+/** Seals and opens the tokens; where they are kept is the `PushRegistrationStore`'s business. */
 export class PrismaPushTokenStore implements PushTokenStore {
   private readonly encryption: EncryptedSecretStore;
+  private readonly registrations: PushRegistrationStore;
 
   constructor(
-    private readonly prisma: PrismaClient,
+    prisma: PrismaClient,
     encryptionKey: string,
+    registrations: PushRegistrationStore = createPostgresPushRegistrationStore(prisma),
   ) {
     this.encryption = new EncryptedSecretStore(encryptionKey);
+    this.registrations = registrations;
   }
 
   async saveDevice(
@@ -67,75 +75,51 @@ export class PrismaPushTokenStore implements PushTokenStore {
     sessionId: string,
   ): Promise<void> {
     const id = credentialDigest(registration.deviceId);
-    await runAsSystem("register a call notification device", () =>
-      withTransactionRetry(() =>
-        this.prisma.$transaction(async (tx) => {
-          // Locks are taken in sorted key order so concurrent registrations never deadlock.
-          await advisoryLock(tx, "push-device", id, "joined");
-          if (registration.expoToken)
-            await advisoryLock(tx, "push-expo", credentialDigest(registration.expoToken), "joined");
-          await advisoryLock(tx, "push-user", userId, "joined");
-          if (registration.voipToken)
-            await advisoryLock(tx, "push-voip", credentialDigest(registration.voipToken), "joined");
-          const sessions = await tx.$queryRaw<
-            Array<{ id: string }>
-          >`SELECT id FROM "session" WHERE id = ${sessionId} AND "userId" = ${userId} AND "expiresAt" > CURRENT_TIMESTAMP FOR UPDATE`;
-          if (!sessions.length) throw new PushSessionEndedError();
-          const existing = await tx.callPushDevice.findUnique({ where: { id } });
-          const previous =
-            existing?.userId === userId
-              ? (JSON.parse(
-                  await this.encryption.load(existing.ciphertext, `call-push:${id}`),
-                ) as CallPushRegistration)
-              : undefined;
-          const merged = { ...previous, ...registration };
-          const sealed = await this.encryption.put(
-            JSON.stringify(merged),
-            {
-              operationId: "push.register",
-              traceId: "push.register",
-              spaceId: "",
-              userId,
-              signal: new AbortController().signal,
-            },
-            { recordId: `call-push:${id}` },
-          );
-          const expoTokenDigest = merged.expoToken ? credentialDigest(merged.expoToken) : null;
-          const voipTokenDigest = merged.voipToken ? credentialDigest(merged.voipToken) : null;
-          // One physical push token has one owner, even after reinstall or account handover.
-          const duplicates = [
-            ...(expoTokenDigest ? [{ expoTokenDigest }] : []),
-            ...(voipTokenDigest ? [{ voipTokenDigest }] : []),
-          ];
-          if (duplicates.length)
-            await tx.callPushDevice.deleteMany({ where: { id: { not: id }, OR: duplicates } });
-          const data = {
-            userId,
-            sessionId,
-            ciphertext: sealed.ciphertext,
-            expoTokenDigest,
-            voipTokenDigest,
-          };
-          await tx.callPushDevice.upsert({ where: { id }, create: { id, ...data }, update: data });
-        }),
-      ),
-    );
+    await this.registrations.saveDevice({
+      userId,
+      id,
+      sessionId,
+      ...(registration.expoToken
+        ? { incomingExpoTokenDigest: credentialDigest(registration.expoToken) }
+        : {}),
+      ...(registration.voipToken
+        ? { incomingVoipTokenDigest: credentialDigest(registration.voipToken) }
+        : {}),
+      prepare: async (previousCiphertext) => {
+        const previous = previousCiphertext
+          ? (JSON.parse(
+              await this.encryption.load(previousCiphertext, `call-push:${id}`),
+            ) as CallPushRegistration)
+          : undefined;
+        const merged = { ...previous, ...registration };
+        const sealed = await this.encryption.put(
+          JSON.stringify(merged),
+          sealContext("push.register", userId),
+          {
+            recordId: `call-push:${id}`,
+          },
+        );
+        return {
+          ciphertext: sealed.ciphertext,
+          expoTokenDigest: merged.expoToken ? credentialDigest(merged.expoToken) : null,
+          voipTokenDigest: merged.voipToken ? credentialDigest(merged.voipToken) : null,
+        };
+      },
+    });
   }
 
   async devices(userId: string): Promise<CallPushDevice[]> {
-    return runAsSystem("load the call owner's devices", async () => {
-      const rows = await this.prisma.callPushDevice.findMany({ where: { userId } });
-      return Promise.all(
-        rows.map(async (row) => ({
-          ...(JSON.parse(
-            await this.encryption.load(row.ciphertext, `call-push:${row.id}`),
-          ) as CallPushRegistration),
-          userId,
-          sessionId: row.sessionId,
-          revision: row.ciphertext,
-        })),
-      );
-    });
+    const rows = await this.registrations.listDevices(userId);
+    return Promise.all(
+      rows.map(async (row) => ({
+        ...(JSON.parse(
+          await this.encryption.load(row.ciphertext, `call-push:${row.id}`),
+        ) as CallPushRegistration),
+        userId,
+        sessionId: row.sessionId,
+        revision: row.ciphertext,
+      })),
+    );
   }
 
   async removeDevice(
@@ -148,69 +132,54 @@ export class PrismaPushTokenStore implements PushTokenStore {
     const failed = JSON.parse(
       await this.encryption.load(revision, `call-push:${id}`),
     ) as CallPushRegistration;
-    await runAsSystem("remove an invalid call notification token", () =>
-      withTransactionRetry(() =>
-        this.prisma.$transaction(async (tx) => {
-          // Serialized with registration: concurrent invalidations each apply to the latest row.
-          await advisoryLock(tx, "push-device", id, "joined");
-          const row = await tx.callPushDevice.findUnique({ where: { id } });
-          if (row?.userId !== userId) return;
-          const registration =
-            row.ciphertext === revision
-              ? { ...failed }
-              : (JSON.parse(
-                  await this.encryption.load(row.ciphertext, `call-push:${id}`),
-                ) as CallPushRegistration);
-          // Only the token that actually failed goes; a newer one registered meanwhile stays.
-          if (transport !== "expo" && registration.voipToken === failed.voipToken)
-            delete registration.voipToken;
-          if (transport !== "voip" && registration.expoToken === failed.expoToken)
-            delete registration.expoToken;
-          if (!registration.voipToken && !registration.expoToken) {
-            await tx.callPushDevice.deleteMany({ where: { id, userId } });
-            return;
-          }
-          const sealed = await this.encryption.put(
-            JSON.stringify(registration),
-            {
-              operationId: "push.invalidate",
-              traceId: "push.invalidate",
-              spaceId: "",
-              userId,
-              signal: new AbortController().signal,
-            },
-            { recordId: `call-push:${id}` },
-          );
-          await tx.callPushDevice.updateMany({
-            where: { id, userId },
-            data: {
-              ciphertext: sealed.ciphertext,
-              voipTokenDigest: registration.voipToken
-                ? credentialDigest(registration.voipToken)
-                : null,
-              expoTokenDigest: registration.expoToken
-                ? credentialDigest(registration.expoToken)
-                : null,
-            },
-          });
-        }),
-      ),
-    );
+    await this.registrations.amendDevice({
+      userId,
+      id,
+      amend: async (currentCiphertext) => {
+        const registration =
+          currentCiphertext === revision
+            ? { ...failed }
+            : (JSON.parse(
+                await this.encryption.load(currentCiphertext, `call-push:${id}`),
+              ) as CallPushRegistration);
+        // Only the token that actually failed goes; a newer one registered meanwhile stays.
+        if (transport !== "expo" && registration.voipToken === failed.voipToken)
+          delete registration.voipToken;
+        if (transport !== "voip" && registration.expoToken === failed.expoToken)
+          delete registration.expoToken;
+        if (!registration.voipToken && !registration.expoToken) return { kind: "delete" };
+        const sealed = await this.encryption.put(
+          JSON.stringify(registration),
+          sealContext("push.invalidate", userId),
+          { recordId: `call-push:${id}` },
+        );
+        return {
+          kind: "replace",
+          write: {
+            ciphertext: sealed.ciphertext,
+            voipTokenDigest: registration.voipToken
+              ? credentialDigest(registration.voipToken)
+              : null,
+            expoTokenDigest: registration.expoToken
+              ? credentialDigest(registration.expoToken)
+              : null,
+          },
+        };
+      },
+    });
   }
 
   async list(userId: string): Promise<PushRecord[]> {
-    return runAsSystem("load an account's notification devices", async () => {
-      const rows = await this.prisma.pushRegistration.findMany({ where: { userId } });
-      return Promise.all(
-        rows.map(async (row) => ({
-          token: await this.encryption.load(row.ciphertext, `push-token:${userId}`),
-          sessionId: row.sessionId,
-          ...(row.presentation === "android_sender"
-            ? { presentation: "android_sender" as const }
-            : {}),
-        })),
-      );
-    });
+    const rows = await this.registrations.list(userId);
+    return Promise.all(
+      rows.map(async (row) => ({
+        token: await this.encryption.load(row.ciphertext, `push-token:${userId}`),
+        sessionId: row.sessionId,
+        ...(row.presentation === "android_sender"
+          ? { presentation: "android_sender" as const }
+          : {}),
+      })),
+    );
   }
 
   async save(
@@ -235,107 +204,24 @@ export class PrismaPushTokenStore implements PushTokenStore {
   ): Promise<boolean> {
     const value = token.trim();
     if (!value) throw new Error("Push token is empty");
-    const tokenDigest = credentialDigest(value);
-    const sealed = await this.encryption.put(
-      value,
-      {
-        operationId: "push.register",
-        traceId: "push.register",
-        spaceId: "",
-        userId,
-        signal: new AbortController().signal,
-      },
-      { recordId: `push-token:${userId}` },
-    );
-    return runAsSystem("register or import a notification device", () =>
-      withTransactionRetry(() =>
-        this.prisma.$transaction(async (tx) => {
-          // Account locks serialize sign-out/replacement; token locks serialize device handover.
-          // Keep advisory acquisition ordered; row-lock conflicts during handover are retried.
-          await advisoryLock(tx, "push-token", tokenDigest, "joined");
-          await advisoryLock(tx, "push-user", userId, "joined");
-          // Legacy files are weaker evidence than any existing database registration.
-          // Use the same locks as live registration so the check and insert are atomic.
-          if (
-            mode === "import" &&
-            (await tx.pushRegistration.findFirst({
-              where: { OR: [{ userId }, { tokenDigest }] },
-              select: { userId: true },
-            }))
-          )
-            return false;
-          // Lock the session against deletion until registration commits. A late registration
-          // after sign-out cannot publish a token, even when its request authenticated earlier.
-          const sessions = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM "session" WHERE id = ${sessionId} AND "userId" = ${userId}
-          AND "expiresAt" > CURRENT_TIMESTAMP FOR UPDATE`;
-          if (!sessions.length) throw new PushSessionEndedError();
-          const data = {
-            ciphertext: sealed.ciphertext,
-            sessionId,
-            presentation: presentation ?? null,
-          };
-          if (mode === "import")
-            await tx.pushRegistration.create({ data: { userId, tokenDigest, ...data } });
-          else {
-            // A device's token belongs to one account, and one session is one device,
-            // so a rotated token replaces the session's previous one.
-            await tx.pushRegistration.deleteMany({
-              where: {
-                OR: [
-                  { tokenDigest, userId: { not: userId } },
-                  { userId, sessionId, tokenDigest: { not: tokenDigest } },
-                ],
-              },
-            });
-            await tx.pushRegistration.upsert({
-              where: { userId_tokenDigest: { userId, tokenDigest } },
-              create: { userId, tokenDigest, ...data },
-              update: data,
-            });
-          }
-          return true;
-        }),
-      ),
-    );
+    const sealed = await this.encryption.put(value, sealContext("push.register", userId), {
+      recordId: `push-token:${userId}`,
+    });
+    return this.registrations.register({
+      userId,
+      tokenDigest: credentialDigest(value),
+      sessionId,
+      ciphertext: sealed.ciphertext,
+      ...(presentation ? { presentation } : {}),
+      mode,
+    });
   }
 
-  async remove(userId: string, tokenDigest?: string): Promise<void> {
-    await runAsSystem("remove an account's notification devices", () =>
-      withTransactionRetry(() =>
-        this.prisma.$transaction(async (tx) => {
-          await advisoryLock(tx, "push-user", userId, "joined");
-          await tx.pushRegistration.deleteMany({
-            where: { userId, ...(tokenDigest ? { tokenDigest } : {}) },
-          });
-        }),
-      ),
-    );
+  remove(userId: string, tokenDigest?: string): Promise<void> {
+    return this.registrations.remove(userId, tokenDigest);
   }
 
-  async endSession(userId: string, sessionId: string, nextSessionId?: string): Promise<void> {
-    await runAsSystem("revoke or retarget a session's notification registration", () =>
-      withTransactionRetry(() =>
-        this.prisma.$transaction(async (tx) => {
-          await advisoryLock(tx, "push-user", userId, "joined");
-          const where = { userId, sessionId };
-          // Password changes may retarget a live installation; sign-out revokes both transports.
-          if (!nextSessionId) await tx.callPushDevice.deleteMany({ where });
-          if (nextSessionId) {
-            const session = await tx.session.findFirst({
-              where: { id: nextSessionId, userId, expiresAt: { gt: new Date() } },
-              select: { id: true },
-            });
-            if (!session) {
-              await tx.callPushDevice.deleteMany({ where });
-              await tx.pushRegistration.deleteMany({ where });
-              return;
-            }
-            await tx.callPushDevice.updateMany({ where, data: { sessionId: nextSessionId } });
-            await tx.pushRegistration.updateMany({ where, data: { sessionId: nextSessionId } });
-          } else await tx.pushRegistration.deleteMany({ where });
-        }),
-      ),
-    );
+  endSession(userId: string, sessionId: string, nextSessionId?: string): Promise<void> {
+    return this.registrations.endSession(userId, sessionId, nextSessionId);
   }
 }
