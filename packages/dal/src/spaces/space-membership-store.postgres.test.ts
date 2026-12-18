@@ -65,15 +65,19 @@ describeSpaceMembershipContract(
             createdAt: now,
           },
         });
-        await system.spaceMember.create({
-          data: {
-            id: randomUUID(),
-            spaceId: space.id,
-            organizationId: space.organizationId,
-            userId: user.userId,
-            role,
-            createdAt: now,
-          },
+        // A default space already gains the member from a trigger on the organization member.
+        await system.spaceMember.createMany({
+          data: [
+            {
+              id: randomUUID(),
+              spaceId: space.id,
+              organizationId: space.organizationId,
+              userId: user.userId,
+              role,
+              createdAt: now,
+            },
+          ],
+          skipDuplicates: true,
         });
         return user.userId;
       },

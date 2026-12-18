@@ -31,12 +31,16 @@ function pinPreview(row: PinRow): PinnedMessage | null {
   };
 }
 
-/** Pins hidden from the chat (peer and background runs) do not count against the limit. */
+/**
+ * Pins hidden from the chat (peer and background runs) or edited so they no longer qualify do not
+ * count against the limit.
+ */
 function pinRules(prisma: PrismaClient) {
   return {
     limit: maxPins,
     pinnable: (row: PinRow) => pinPreview(row) !== null,
-    visible: (rows: PinRow[]) => withoutPeerRunMessages(prisma, rows),
+    visible: async (rows: PinRow[]) =>
+      (await withoutPeerRunMessages(prisma, rows)).filter((row) => pinPreview(row) !== null),
   };
 }
 

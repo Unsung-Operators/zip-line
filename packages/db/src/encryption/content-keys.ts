@@ -472,14 +472,20 @@ export class ContentKeyRing {
     this.rows.set(`${source}:${id}`, context);
   }
 
-  /** A row's space and owner, from rows this process has seen or from the database. */
-  async rowContext(source: SpaceSource, id: string): Promise<RowContext> {
+  /** A row's space and owner, or undefined when no such row is visible. */
+  async findRowContext(source: SpaceSource, id: string): Promise<RowContext | undefined> {
     const cacheKey = `${source}:${id}`;
     const cached = this.rows.get(cacheKey);
     if (cached) return cached;
     const context = await this.once(`row:${cacheKey}`, () => this.store.rowContext(source, id));
+    if (context) this.rows.set(cacheKey, context);
+    return context;
+  }
+
+  /** A row's space and owner, from rows this process has seen or from the database. */
+  async rowContext(source: SpaceSource, id: string): Promise<RowContext> {
+    const context = await this.findRowContext(source, id);
     if (!context) throw new Error(`Cannot resolve the space for ${source} row`);
-    this.rows.set(cacheKey, context);
     return context;
   }
 
