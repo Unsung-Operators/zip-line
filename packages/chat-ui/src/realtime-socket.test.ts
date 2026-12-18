@@ -74,3 +74,43 @@ describe("realtime socket client", () => {
     });
   });
 });
+
+describe("realtime socket client with grants", () => {
+  it("opens asynchronously and sends each topic's grant with its subscribe", async () => {
+    const sockets: FakeSocket[] = [];
+    const client = createRealtimeSocket({
+      open: async () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      grantFor: async (topic) => `grant-${topic}`,
+      setTimer: () => () => {},
+    });
+    client.subscribe("thread:1", () => {});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    sockets[0]?.onopen?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(JSON.parse(sockets[0]?.sent[0] ?? "{}")).toEqual({
+      action: "subscribe",
+      topic: "thread:1",
+      grant: "grant-thread:1",
+    });
+  });
+
+  it("retries later when opening fails", async () => {
+    const timers: (() => void)[] = [];
+    const client = createRealtimeSocket({
+      open: async () => {
+        throw new Error("ticket refused");
+      },
+      setTimer: (run) => {
+        timers.push(run);
+        return () => {};
+      },
+    });
+    client.subscribe("thread:1", () => {});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(timers).toHaveLength(1);
+  });
+});

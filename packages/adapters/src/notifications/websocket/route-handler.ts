@@ -22,7 +22,7 @@ type SocketRouteOptions = {
   /** Sign-in check at `$connect`; reject to refuse the socket. Uses the existing session. */
   authenticate(event: SocketRouteEvent): Promise<{ userId: string } | null>;
   /** Whether this user may listen to a topic. */
-  authorize(userId: string, topic: string): Promise<boolean>;
+  authorize(userId: string, topic: string, grant?: string): Promise<boolean>;
   replayLimit?: number;
 };
 
@@ -40,6 +40,7 @@ function parseClientMessage(body: string | null | undefined): SocketClientMessag
         action: "subscribe",
         topic: value.topic,
         ...(typeof value.since === "string" ? { since: value.since } : {}),
+        ...(typeof value.grant === "string" ? { grant: value.grant } : {}),
       };
     }
   } catch {
@@ -85,7 +86,7 @@ export function createSocketRouter(options: SocketRouteOptions) {
       return OK;
     }
     const userId = await options.connections.ownerOf(connectionId);
-    if (!userId || !(await options.authorize(userId, message.topic))) {
+    if (!userId || !(await options.authorize(userId, message.topic, message.grant))) {
       await send(connectionId, { type: "error", topic: message.topic, reason: "forbidden" });
       return { statusCode: 403 };
     }

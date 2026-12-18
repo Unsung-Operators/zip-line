@@ -5,9 +5,9 @@ export type SocketServerMessage =
   | { type: "error"; topic?: string; reason: string }
   | { type: "pong" };
 
-/** Wire messages a browser sends. `since` is the last event id it saw for the topic. */
+/** Wire messages a browser sends. `since` is the last event id it saw for the topic; `grant` is the API's signed permission for it. */
 export type SocketClientMessage =
-  | { action: "subscribe"; topic: string; since?: string }
+  | { action: "subscribe"; topic: string; since?: string; grant?: string }
   | { action: "unsubscribe"; topic: string }
   | { action: "ping" };
 
