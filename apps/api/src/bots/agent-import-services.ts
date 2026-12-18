@@ -13,7 +13,7 @@ import {
   isSafeWorkspaceImportPath,
   looksLikeCredential,
 } from "@rakazo/core";
-import { MCP_SERVER_ASSIGNMENT_STORE } from "@rakazo/dal";
+import { MCP_SERVER_ASSIGNMENT_STORE, MCP_SERVER_STORE } from "@rakazo/dal";
 import type { createGroupRepos, createRepos } from "@rakazo/db";
 import {
   findModelCredential,
@@ -66,6 +66,7 @@ export function createAgentImportServices({
   const agentImportServices: AgentImportServices<ImportKey> = {
     prisma: deps.prisma,
     mcpAssignments: deps.dal?.store(MCP_SERVER_ASSIGNMENT_STORE),
+    mcpServers: deps.dal?.store(MCP_SERVER_STORE),
     // Serializable so the create-only key check cannot race a connection saved meanwhile.
     createBot: (actor, input) =>
       withTransactionRetry(() =>
