@@ -602,9 +602,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       now,
     });
 
-  if (inMemoryJobs) {
-    await inMemoryJobs.start(jobHandlers);
-  }
+  if (inMemoryJobs) await inMemoryJobs.start(jobHandlers);
   runs?.attach(jobHandlers);
   const reconciler = inMemoryJobs
     ? createRunReconciler(
@@ -660,7 +658,6 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
           onRetentionError,
         )
       : undefined;
-
   const stopOrganizationDeletions = await startScheduledSweep(
     "organization-deletions",
     finishStalledOrganizationDeletions({
