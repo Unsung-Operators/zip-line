@@ -15,6 +15,7 @@ export * from "./dynamodb/tables.js";
 export * from "./dynamodb/unit-of-work.js";
 export * from "./files/index.js";
 export * from "./integrations/index.js";
+export * from "./memory/index.js";
 export * from "./messages/index.js";
 export * from "./pages/index.js";
 export * from "./postgres/locks.js";
