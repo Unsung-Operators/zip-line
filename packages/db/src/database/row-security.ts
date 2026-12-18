@@ -192,6 +192,7 @@ export const ROW_SECURITY_MODELS: ReadonlySet<string> = new Set([
   "SteeringMessage",
   "UsageRecord",
   "SpeechCost",
+  "SpendCapPeriod",
   "ScratchpadItem",
   "BotEmailMessage",
   "EmailLabel",
