@@ -6,7 +6,12 @@ import { loadRootEnv } from "@rakazo/core/node/load-root-env";
 import { stopOnShutdownSignals } from "@rakazo/core/node/shutdown-signals";
 import { createDalFromEnv, MESSAGE_SEARCH_STORE, resolveDbBackend } from "@rakazo/dal";
 import { startWorkerHealth } from "./health.js";
-import { createBusJobQueue, startReconciliation, withWakeTimers } from "./serverless-timers.js";
+import {
+  createBusJobQueue,
+  startReconciliation,
+  withReconcilerTriggers,
+  withWakeTimers,
+} from "./serverless-timers.js";
 
 loadRootEnv();
 await unwrapEnvFromKeyManager();
@@ -155,10 +160,11 @@ async function main() {
   );
   const runs = new RunStarter(realtime, { signal: shutdown.signal });
   const busJobs = await createBusJobQueue();
-  const jobs: JobPublisher & JobQueueOrder = await withWakeTimers(
+  const timedJobs: JobPublisher & JobQueueOrder = await withWakeTimers(
     inMemoryJobs ??
       new RunJobPublisher(prisma, busJobs ?? new GraphileJobPublisher(pool, prisma), runs),
   );
+  const { jobs, runSignals } = await withReconcilerTriggers(timedJobs);
   foundation.useJobs(jobs);
   const connectors = createConnectorRuntime(env, { prisma, secrets, events, jobs });
   const sandbox = await createRunSandbox(sandboxProvider, {
@@ -286,6 +292,7 @@ async function main() {
     realtime,
     stoppingSignal: shutdown.signal,
     shutdownSignal: runDrain.signal,
+    runSignals,
   });
 
   // Without the 5 s scan timer (RECONCILER_MODE=scheduled) each reconciler trigger scans instead.

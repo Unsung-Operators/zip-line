@@ -51,7 +51,7 @@ test("named resources carry the stage prefix", () => {
 
 test("bus fans out to filtered SQS queues with DLQs, and executors per size tier", () => {
   const { template: t } = template();
-  t.resourceCountIs("AWS::SNS::Topic", 1);
+  t.resourceCountIs("AWS::SNS::Topic", 6);
   t.resourceCountIs("AWS::SQS::Queue", 8);
   t.resourceCountIs("AWS::SNS::Subscription", 4);
   t.hasResourceProperties("AWS::Lambda::Function", {
@@ -64,7 +64,7 @@ test("bus fans out to filtered SQS queues with DLQs, and executors per size tier
   });
   t.resourceCountIs("AWS::DynamoDB::GlobalTable", 2);
   t.resourceCountIs("AWS::ApiGatewayV2::Api", 2);
-  t.resourceCountIs("AWS::Scheduler::ScheduleGroup", 1);
+  t.resourceCountIs("AWS::Scheduler::ScheduleGroup", 2);
   t.hasResourceProperties("AWS::Logs::LogGroup", { RetentionInDays: 14 });
 });
 
@@ -139,4 +139,37 @@ test("the socket Lambda may read the secret and write the main table", () => {
   const policies = JSON.stringify(t.findResources("AWS::IAM::Policy"));
   assert.match(policies, /secretsmanager:GetSecretValue/);
   assert.match(policies, /execute-api:ManageConnections/);
+});
+
+test("reconciler.tick runs on a rate schedule and sweep.hourly on an hourly rule", () => {
+  const { template: t } = template();
+  t.hasResourceProperties("AWS::Scheduler::Schedule", {
+    Name: "zipline-nonprod-reconciler-tick",
+    ScheduleExpression: "rate(5 minutes)",
+    FlexibleTimeWindow: { Mode: "OFF" },
+  });
+  t.hasResourceProperties("AWS::Events::Rule", {
+    Name: "zipline-nonprod-sweep-hourly",
+    ScheduleExpression: "rate(1 hour)",
+  });
+  const topics = Object.values(t.findResources("AWS::SNS::Topic")).map(
+    (r) => (r.Properties as { TopicName: string }).TopicName,
+  );
+  for (const topic of [
+    "reconciler-tick",
+    "sweep-hourly",
+    "run-finished",
+    "run-lease-expired",
+    "job-enqueued",
+  ]) {
+    assert.ok(topics.includes(`zipline-nonprod-${topic}`), topic);
+  }
+});
+
+test("ZIPLINE_RECONCILER_TICK_MINUTES sets the tick interval and rejects values outside 1-5", () => {
+  template({ ZIPLINE_RECONCILER_TICK_MINUTES: "1" }).template.hasResourceProperties(
+    "AWS::Scheduler::Schedule",
+    { ScheduleExpression: "rate(1 minute)" },
+  );
+  assert.throws(() => template({ ZIPLINE_RECONCILER_TICK_MINUTES: "9" }), /1 to 5/);
 });

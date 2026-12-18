@@ -145,6 +145,7 @@ import {
 } from "./http/client-ip.js";
 import { databaseProbe, healthRoutes } from "./http/health.js";
 import { trackInFlightRequests } from "./http/in-flight-requests.js";
+import { createReconcilerMode } from "./http/reconciler-mode.js";
 import { mountApiRequestBodyLimits } from "./http/request-body-limit.js";
 import { mountRpcRoute } from "./http/rpc-route.js";
 import { mountScriptAssets } from "./http/script-assets.js";
@@ -306,7 +307,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const runDrain = drainRuns(shutdown.signal, RUN_DRAIN_MS);
   // Chat starts in the process that receives it; the worker only takes what this one can't.
   const runs = inMemoryJobs ? undefined : new RunStarter(realtime, { signal: shutdown.signal });
-  const jobs =
+  const baseJobs =
     inMemoryJobs ??
     new RunJobPublisher(
       prisma,
@@ -320,6 +321,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         ),
       runs!,
     );
+  const reconcilerMode = createReconcilerMode(baseJobs);
+  const { jobs, runSignals } = reconcilerMode;
   foundation.useJobs(jobs);
   const ticketChanges = createTicketChangeNotifier({
     boardEvents,
@@ -603,6 +606,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       browser,
       stoppingSignal: shutdown.signal,
       shutdownSignal: runDrain.signal,
+      runSignals,
       now,
     });
 
@@ -626,7 +630,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         { messagingDelivery, teamChat },
       )
     : undefined;
-  reconciler?.start();
+  // The in-memory queue is single-process, but it still follows RECONCILER_MODE.
+  const reconcilerTriggers = reconciler ? await reconcilerMode.start(reconciler) : undefined;
   const stopSweeps = await startAppSweeps({
     email,
     billing,
@@ -955,6 +960,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         await userDeviceHub?.close();
         await oauthLogins.abortAll();
         await stopSweeps();
+        await reconcilerTriggers?.stop();
         await reconciler?.stop();
         await oauthTokenUpgrade;
         await mcpArgsMove;

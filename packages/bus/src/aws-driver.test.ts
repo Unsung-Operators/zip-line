@@ -2,7 +2,7 @@ import type { S3Client } from "@aws-sdk/client-s3";
 import type { SNSClient } from "@aws-sdk/client-sns";
 import type { SQSClient } from "@aws-sdk/client-sqs";
 import { describe, expect, it } from "vitest";
-import { createAwsBus } from "./aws-driver.js";
+import { awsName, createAwsBus } from "./aws-driver.js";
 import { createS3PayloadStore } from "./payload-store.js";
 
 type Call = { name: string; input: Record<string, unknown> };
@@ -69,6 +69,19 @@ describe("aws bus", () => {
       kind: { DataType: "String", StringValue: "x" },
     });
     expect(JSON.parse(publish?.input.Message as string).payload).toEqual({ a: 1 });
+  });
+
+  it("names dotted topics and queues with hyphens, which SNS and SQS require", async () => {
+    const calls: Call[] = [];
+    const sns = fakeClient(calls, (name) =>
+      name === "CreateTopicCommand" ? { TopicArn: "arn:t" } : {},
+    ) as unknown as SNSClient;
+    const bus = createAwsBus({ sns, sqs: {} as SQSClient, payloads, namePrefix: "zipline-qa-" });
+    await bus.publish("reconciler.tick", {});
+    expect(calls.find((c) => c.name === "CreateTopicCommand")?.input.Name).toBe(
+      "zipline-qa-reconciler-tick",
+    );
+    expect(awsName("a.b:c")).toBe("a-b-c");
   });
 
   it("subscribes with a DLQ redrive policy and filter policy, then acks handled messages only", async () => {
