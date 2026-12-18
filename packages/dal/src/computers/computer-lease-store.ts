@@ -17,7 +17,7 @@ export type ComputerLease = {
 };
 
 /** Who holds a lease, as a run remembers it. */
-export type ComputerLeaseHolder = Pick<ComputerLease, "computerId" | "botId" | "runId" | "fence">;
+type ComputerLeaseHolder = Pick<ComputerLease, "computerId" | "botId" | "runId" | "fence">;
 
 /**
  * Picks leases. Every given field must match; at least one of `computerId`, `botIds` and
@@ -37,7 +37,7 @@ export type ComputerLeaseSelector = {
   readonly liveAt?: Date;
 };
 
-export type AcquireComputerLease = {
+type AcquireComputerLease = {
   readonly computerId: string;
   readonly botId: string;
   readonly runId: string;
