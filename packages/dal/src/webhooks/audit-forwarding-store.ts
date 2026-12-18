@@ -1,7 +1,7 @@
 import { defineStore } from "../types.js";
 
 /** Where the audit-log webhook forwarder stands: the last event it delivered and its retry state. */
-export type AuditForwardingState = {
+type AuditForwardingState = {
   /** Position of the last delivered event (`createdAt`, then `id`); null before the first delivery. */
   readonly lastCreatedAt: Date | null;
   readonly lastEventId: string | null;
