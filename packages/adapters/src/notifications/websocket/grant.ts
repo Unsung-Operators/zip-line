@@ -5,7 +5,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  * the session store or a database. A `connect` grant opens the socket for a user; a `topic`
  * grant lets that user subscribe to one topic the API already checked they may read.
  */
-export type SocketGrant =
+type SocketGrant =
   | { kind: "connect"; userId: string }
   | { kind: "topic"; userId: string; topic: string };
 

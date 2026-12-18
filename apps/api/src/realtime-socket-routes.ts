@@ -1,7 +1,7 @@
 import { signSocketGrant } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
-import { runAsTenant } from "@rakazo/db";
+import { memberMayListenToThread, runAsTenant } from "@rakazo/db";
 import type { Hono } from "hono";
 import type { isTrustedOrigin } from "./auth/trusted-origins.js";
 import { crossSiteCookieGet } from "./http/rpc-route.js";
@@ -26,13 +26,7 @@ export async function memberMayListen(
   if (separator < 1 || id === "") return false;
   if (kind === "chat-alerts" || kind === "roster-user") return id === actor.userId;
   if (kind === "roster-space" || kind === "space-changes") return id === actor.spaceId;
-  if (kind === "thread") {
-    const thread = await prisma.thread.findFirst({
-      where: { id, spaceId: actor.spaceId },
-      select: { memberUserId: true },
-    });
-    return Boolean(thread && (thread.memberUserId == null || thread.memberUserId === actor.userId));
-  }
+  if (kind === "thread") return memberMayListenToThread(prisma, actor, id);
   return false;
 }
 

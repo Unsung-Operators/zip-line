@@ -1,3 +1,4 @@
+import { flush } from "@rakazo/core/test-async";
 import { describe, expect, it } from "vitest";
 import type { SocketLike } from "./realtime-socket.js";
 import { createRealtimeSocket } from "./realtime-socket.js";
@@ -88,9 +89,9 @@ describe("realtime socket client with grants", () => {
       setTimer: () => () => {},
     });
     client.subscribe("thread:1", () => {});
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flush();
     sockets[0]?.onopen?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flush();
     expect(JSON.parse(sockets[0]?.sent[0] ?? "{}")).toEqual({
       action: "subscribe",
       topic: "thread:1",
@@ -110,7 +111,7 @@ describe("realtime socket client with grants", () => {
       },
     });
     client.subscribe("thread:1", () => {});
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flush();
     expect(timers).toHaveLength(1);
   });
 });
