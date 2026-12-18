@@ -1,7 +1,7 @@
 import { defineStore } from "../types.js";
 
 /** What `charge` decided: the charge was added, or it would have put the org over its cap. */
-export type SpendCapCharge =
+type SpendCapCharge =
   | { readonly allowed: true; readonly spentMicros: number }
   | { readonly allowed: false };
 
