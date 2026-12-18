@@ -48,6 +48,8 @@ export interface ExecutorDeps {
   prisma: PrismaClient;
   /** Defaults to the Postgres store on `prisma`; DB_BACKEND=dynamodb callers pass the DAL's. */
   artifactStore?: import("@rakazo/dal").ArtifactStore;
+  /** Defaults to the Postgres store on `prisma`; DB_BACKEND=dynamodb callers pass the DAL's. */
+  pageStore?: import("@rakazo/dal").PageStore;
   events: ThreadEvents;
   runtime: AgentRuntime;
   sandbox: SandboxProvider;

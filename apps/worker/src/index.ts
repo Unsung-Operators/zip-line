@@ -6,7 +6,7 @@ import { loadRootEnv } from "@rakazo/core/node/load-root-env";
 import { stopOnShutdownSignals } from "@rakazo/core/node/shutdown-signals";
 import { createDalFromEnv, MESSAGE_SEARCH_STORE, resolveDbBackend } from "@rakazo/dal";
 import { startWorkerHealth } from "./health.js";
-import { startReconciliation, withWakeTimers } from "./serverless-timers.js";
+import { createBusJobQueue, startReconciliation, withWakeTimers } from "./serverless-timers.js";
 
 loadRootEnv();
 await unwrapEnvFromKeyManager();
@@ -53,6 +53,7 @@ import {
   RunJobPublisher,
   RunStarter,
   RunWorkerHost,
+  reconcilerTimersEnabled,
   resolvePiSessionRoot,
   resolveSandboxProvider,
   runRuntimeEnvFromProcess,
@@ -100,7 +101,7 @@ async function main() {
   const poolMax = parsePositiveInteger(process.env.DB_POOL_MAX, 8);
   // Three queue listeners and reconciliation leadership hold connections. Leave
   // room for job queries and transactions instead of starting a stalled worker.
-  if (process.env.WAKEUP_DRIVER !== "memory" && poolMax < 6)
+  if (process.env.WAKEUP_DRIVER !== "memory" && process.env.WAKEUP_DRIVER !== "bus" && poolMax < 6)
     throw new Error("DB_POOL_MAX must be at least 6 for the Graphile worker");
   // Prisma, queue publishing, the three queue listeners and reconciliation
   // leadership share one bounded pool rather than opening a pool per component.
@@ -153,8 +154,10 @@ async function main() {
     process.env.RUN_DRAIN_ENABLED === "true" ? RUN_DRAIN_MS : 0,
   );
   const runs = new RunStarter(realtime, { signal: shutdown.signal });
+  const busJobs = await createBusJobQueue();
   const jobs: JobPublisher & JobQueueOrder = await withWakeTimers(
-    inMemoryJobs ?? new RunJobPublisher(prisma, new GraphileJobPublisher(pool, prisma), runs),
+    inMemoryJobs ??
+      new RunJobPublisher(prisma, busJobs ?? new GraphileJobPublisher(pool, prisma), runs),
   );
   foundation.useJobs(jobs);
   const connectors = createConnectorRuntime(env, { prisma, secrets, events, jobs });
@@ -285,10 +288,16 @@ async function main() {
     shutdownSignal: runDrain.signal,
   });
 
+  // Without the 5 s scan timer (RECONCILER_MODE=scheduled) each reconciler trigger scans instead.
+  const runHost = new RunWorkerHost(prisma, realtime, runs, {
+    pool,
+    intervalMs: reconcilerTimersEnabled() ? undefined : 0,
+  });
   const jobHost: JobWorkerHost =
     inMemoryJobs ??
+    busJobs ??
     withRunWorker(
-      new RunWorkerHost(prisma, realtime, runs, { pool }),
+      runHost,
       createReservedGraphileJobWorkerHost(pool, {
         concurrency: parsePositiveInteger(process.env.GRAPHILE_WORKER_CONCURRENCY, 4),
       }),
@@ -308,13 +317,14 @@ async function main() {
     },
     {
       leadership: createPostgresReconciliationLeadership(pool),
-      reconcileRoutineRetryNotices: inMemoryJobs
-        ? undefined
-        : createRoutineRetryNoticeReconciler(pool, (runId) =>
-            executor.notifyRoutineRetryAttemptsExhausted(runId),
-          ),
+      reconcileRoutineRetryNotices:
+        inMemoryJobs || busJobs
+          ? undefined
+          : createRoutineRetryNoticeReconciler(pool, (runId) =>
+              executor.notifyRoutineRetryAttemptsExhausted(runId),
+            ),
       reconcileHomeStorage: homeStorageSweeper(home),
-      reconcileDeadJobs: inMemoryJobs ? undefined : createDeadJobPruner(pool),
+      reconcileDeadJobs: inMemoryJobs || busJobs ? undefined : createDeadJobPruner(pool),
     },
     { messagingDelivery, teamChat },
   );
@@ -400,7 +410,13 @@ async function main() {
     }
   }
   if (stopping) return;
-  stopReconciliation = await startReconciliation(reconciler);
+  stopReconciliation = await startReconciliation({
+    start: () => reconciler.start(),
+    reconcileOnce: async () => {
+      if (!reconcilerTimersEnabled()) runHost.wake();
+      await reconciler.reconcileOnce();
+    },
+  });
   // Docker restarts an exited worker but not an unhealthy one. A runner that stays down while the
   // database answers gets a fresh process; during an outage the runner relaunches by itself, and
   // a restarted worker would only fail its startup against the same database.

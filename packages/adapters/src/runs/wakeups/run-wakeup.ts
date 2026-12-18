@@ -289,8 +289,13 @@ export class RunWorkerHost implements JobWorkerHost {
       this.eventLoopDelay.disable();
       throw error;
     }
-    this.timer = setInterval(() => this.wake(), this.options.intervalMs ?? 5_000);
-    this.timer.unref?.();
+    // `intervalMs: 0` (RECONCILER_MODE=scheduled) leaves no idle timer: a scan runs now, on a
+    // ready notification, and whenever the owner calls `wake()` for a scheduler tick.
+    const intervalMs = this.options.intervalMs ?? 5_000;
+    if (intervalMs > 0) {
+      this.timer = setInterval(() => this.wake(), intervalMs);
+      this.timer.unref?.();
+    }
     this.wake();
   }
 
@@ -303,7 +308,7 @@ export class RunWorkerHost implements JobWorkerHost {
     await this.scanning;
   }
 
-  private wake(): void {
+  wake(): void {
     if (this.stopping) return;
     this.checkQueueAge();
     this.scanAgain = true;

@@ -16,3 +16,22 @@ Part of the AWS serverless epic (B2). Everything here is off by default.
 
 Not covered yet: transactional enqueues (`enqueueIn`) stay on the database queue; infra for the
 schedule group, role and tick schedule; publishers for the three trigger topics.
+
+## Event-driven job dispatch (B1)
+
+`WAKEUP_DRIVER=bus` (default stays `graphile`; `memory` unchanged) publishes background jobs to the
+bus topic `job.dispatch` and consumes them from the `job-dispatch` queue (SNS -> SQS, with a
+dead-letter queue). No Graphile Worker, no queue listener, no run-handoff scan.
+
+- Idempotency: delivery is at-least-once. A duplicate of one message in the same process is
+  dropped; across processes the handlers' leases and conditional updates make a repeat a no-op.
+- Retries: a handler that throws is redelivered by the queue (visibility timeout is the
+  backoff) and moves to the DLQ after 5 receives. A job whose `maxAttempts` is lower stops at that.
+  Handlers see the receive count as the attempt number.
+- Ordering: a job's `queueName` is the FIFO message group (list the topic in `BUS_FIFO_TOPICS`).
+- Cancel: `cancel` stops this process's delayed job and drops a delivery published before it.
+
+Not covered: the queue-order reads and the transactional `enqueueIn` need job rows (D6, #25), so
+`enqueueIn` publishes at once and `pendingUntil` reports an empty queue. A delayed job waits on an
+in-process timer; use `WAKE_SCHEDULER=aws` for keyed wakeups. The Lambda event-source handler and
+the idle-connections check need the stack (S3, E1).

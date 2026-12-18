@@ -1,4 +1,5 @@
 import type { AdapterContext, ComputerRef, SandboxProvider } from "@rakazo/adapter-kit";
+import { createPostgresComputerStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { DISK_NOTE_INSTRUCTION } from "./computer-disk.prompt.js";
@@ -72,9 +73,9 @@ export function recordComputerDisk(
       if (!disk) return;
       // Only while the same machine still runs: a late result must not touch a sleep claim or
       // describe a replacement.
-      await deps.prisma.computer.updateMany({
-        where: { id: computerId, state: "running", providerRef: computer.providerRef },
-        data: diskUpdate(disk),
+      await createPostgresComputerStore(deps.prisma).update(computerId, diskUpdate(disk), {
+        state: "running",
+        providerRef: computer.providerRef,
       });
     })
     .catch((error: unknown) => getLogger().warn("computer.disk_record_failed", { error }));

@@ -26,6 +26,7 @@ import type {
 } from "@rakazo/adapters";
 import {
   BillingEmulator,
+  BusJobQueue,
   CodexCatalogCache,
   closeServerFoundation,
   configuredMessaging,
@@ -69,6 +70,7 @@ import {
   withHostComputerScreen,
 } from "@rakazo/adapters";
 import { createAuth, emailCopyAvailable, isBlockedAuthPath } from "@rakazo/auth";
+import { createBusFromEnv } from "@rakazo/bus";
 import type { ModelCredential } from "@rakazo/contracts";
 import { isLocalhostOrLoopbackIp, SERVER_BUILD_HEADER } from "@rakazo/contracts";
 import { encryptionKeyWarning } from "@rakazo/core/node/secrets-guard";
@@ -132,6 +134,7 @@ import type { AppEnv } from "./env.js";
 import { loadEnv, withEnvOverrides } from "./env.js";
 import { mountAppAssociation } from "./http/app-association.js";
 import type { AppLifecycle } from "./http/app-lifecycle.js";
+import { startAppSweeps } from "./http/app-sweeps.js";
 import { clientSurfaceLogging } from "./http/client-build.js";
 import {
   clientIpMiddleware,
@@ -141,7 +144,6 @@ import {
   withClientIp,
 } from "./http/client-ip.js";
 import { databaseProbe, healthRoutes } from "./http/health.js";
-import { startHourlySweep } from "./http/hourly-sweep.js";
 import { trackInFlightRequests } from "./http/in-flight-requests.js";
 import { mountApiRequestBodyLimits } from "./http/request-body-limit.js";
 import { mountRpcRoute } from "./http/rpc-route.js";
@@ -291,7 +293,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const inMemoryJobs = env.wakeupDriver === "memory" ? new InMemoryJobQueue() : undefined;
   // prismaOverride skips createDb, so there is no shared pool; keep a bounded one for jobs.
   let ownedJobPool: Pool | undefined;
-  if (!inMemoryJobs && !created.pool) {
+  const busJobs = env.wakeupDriver === "bus" ? new BusJobQueue(createBusFromEnv()) : undefined;
+  if (!inMemoryJobs && !busJobs && !created.pool) {
     ownedJobPool = createPool(env.databaseUrl, {
       poolMax: parsePositiveInteger(process.env.DB_POOL_MAX, 4),
       applicationName: "rakazo-api-jobs",
@@ -306,13 +309,14 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     inMemoryJobs ??
     new RunJobPublisher(
       prisma,
-      new GraphileJobPublisher(
-        jobPool ??
-          (() => {
-            throw new Error("Graphile job publisher requires a PostgreSQL pool");
-          })(),
-        prisma,
-      ),
+      busJobs ??
+        new GraphileJobPublisher(
+          jobPool ??
+            (() => {
+              throw new Error("Graphile job publisher requires a PostgreSQL pool");
+            })(),
+          prisma,
+        ),
       runs!,
     );
   foundation.useJobs(jobs);
@@ -341,7 +345,10 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     recordSignInEnded(analytics, ended),
   );
   const artifacts = createArtifactStore(env.dataDir, prisma);
-  const memory = new MarkdownMemoryStore(prisma);
+  const dalModule = await import("@rakazo/dal");
+  const dal = await dalModule.createDalFromEnv({ db: prisma });
+  // Memory documents live on the configured backend; Postgres runs today's queries unchanged.
+  const memory = new MarkdownMemoryStore(prisma, dal.store(dalModule.MEMORY_DOCUMENT_STORE));
   const { messaging, installations: messagingInstallations } = messagingOverride
     ? { messaging: messagingOverride, installations: undefined }
     : configuredMessaging({
@@ -598,9 +605,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       now,
     });
 
-  if (inMemoryJobs) {
-    await inMemoryJobs.start(jobHandlers);
-  }
+  if (inMemoryJobs) await inMemoryJobs.start(jobHandlers);
   runs?.attach(jobHandlers);
   const reconciler = inMemoryJobs
     ? createRunReconciler(
@@ -621,48 +626,17 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       )
     : undefined;
   reconciler?.start();
-  const stopReferralEmails =
-    email && billing?.referralsEnabled && emailCopyAvailable("referral")
-      ? startHourlySweep(
-          sendReferralEmails({
-            prisma,
-            email,
-            appUrl: new URL("/app", env.webOrigin).href,
-            origin: env.authUrl,
-            secret: env.authSecret,
-            onError: onEmailError,
-          }),
-          onEmailError,
-        )
-      : undefined;
-
-  // Self-hosted deployments without billing keep every saved home.
-  const onRetentionError = emailErrorLogger("saved home retention failed");
-  const stopHomeRetention =
-    email &&
-    billing &&
-    (unwrapObjectAgentHomeStore(home) || home instanceof RemoteDiskAgentHomeStore)
-      ? startHourlySweep(
-          homeRetentionSweep({
-            prisma,
-            email,
-            appUrl: new URL("/app", env.webOrigin).href,
-            syncBilling: (customerId) => billing.sync(customerId),
-            remoteDiskHome: home instanceof RemoteDiskAgentHomeStore ? home : undefined,
-            onError: onRetentionError,
-          }),
-          onRetentionError,
-        )
-      : undefined;
-
-  const stopOrganizationDeletions = startHourlySweep(
-    finishStalledOrganizationDeletions({
-      ...spaceDeletionDeps,
-      billing,
-      connectors: stack.connector,
-    }),
-    (error) => getLogger().error("stalled organization deletion failed", error),
-  );
+  const stopSweeps = await startAppSweeps({
+    email,
+    billing,
+    prisma,
+    home,
+    appUrl: new URL("/app", env.webOrigin).href,
+    origin: env.authUrl,
+    secret: env.authSecret,
+    onEmailError,
+    deletion: { ...spaceDeletionDeps, billing, connectors: stack.connector },
+  });
   const meetingRuntime = new PiAgentRuntime();
   const meetingMedia =
     meetingMediaConfig &&
@@ -717,7 +691,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     paymentWallet,
     codexCatalog,
     prisma,
-    dal: await import("@rakazo/dal").then((dal) => dal.createDalFromEnv({ db: prisma })),
+    dal,
     notifications,
     pushTokens,
     workActivities,
@@ -973,9 +947,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         auth.disposeOidcDiscovery();
         await userDeviceHub?.close();
         await oauthLogins.abortAll();
-        await stopReferralEmails?.();
-        await stopHomeRetention?.();
-        await stopOrganizationDeletions();
+        await stopSweeps();
         await reconciler?.stop();
         await oauthTokenUpgrade;
         await mcpArgsMove;

@@ -10,6 +10,7 @@ import type { RouterDeps } from "../router.js";
 import { HEARTBEAT, withHeartbeats } from "../routes/shared.js";
 import { ownSentTask, sendAsUser, TASK_EVENTS } from "../threads/thread-send.js";
 import { resolveThreadTarget, threadHead } from "../threads/thread-target.js";
+import { pageRecords } from "./page-records.js";
 
 /** How long a page waits for its answer; a later reply still lands in the chat. */
 const PAGE_ASK_WAIT_MS = 10 * 60_000;
@@ -33,22 +34,12 @@ export async function* askFromPage(
   /** For a signed-in session: the stream ends as other session streams do once it is not. */
   stillAuthorized?: () => Promise<boolean>,
 ): AsyncGenerator<PageAskEvent> {
-  const page = await deps.prisma.page.findFirst({
-    where: { id: input.pageId, spaceId: actor.spaceId, userId: actor.userId },
-    select: {
-      id: true,
-      title: true,
-      botId: true,
-      groupId: true,
-      memberUserId: true,
-      currentVersion: true,
-    },
-  });
-  if (!page) throw new IsolationError();
-  const version = await deps.prisma.pageVersion.findUnique({
-    where: { pageId_version: { pageId: page.id, version: page.currentVersion } },
-    select: { abilities: true },
-  });
+  const pages = pageRecords(deps);
+  const found = await pages.get(actor.spaceId, input.pageId);
+  // Only the owner asks from a page.
+  if (!found || found.userId !== actor.userId) throw new IsolationError();
+  const page = found;
+  const version = await pages.getVersion(actor.spaceId, page.id, page.currentVersion);
   const chat = page.groupId ? { groupId: page.groupId } : page.botId ? { botId: page.botId } : null;
   if (!chat || !version?.abilities.includes("ask")) throw new PageAskNotAllowedError();
   const consent = await aiConsentStatus(deps, actor, { ...chat, uses: ["model", "memory"] });
