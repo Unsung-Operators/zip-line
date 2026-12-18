@@ -5,6 +5,7 @@ import { loadRootEnv } from "@rakazo/core/node/load-root-env";
 import { stopOnShutdownSignals } from "@rakazo/core/node/shutdown-signals";
 import { createDalFromEnv, MESSAGE_SEARCH_STORE, resolveDbBackend } from "@rakazo/dal";
 import { startWorkerHealth } from "./health.js";
+import { startReconciliation, withWakeTimers } from "./serverless-timers.js";
 
 loadRootEnv();
 await unwrapEnvFromKeyManager();
@@ -148,8 +149,9 @@ async function main() {
     process.env.RUN_DRAIN_ENABLED === "true" ? RUN_DRAIN_MS : 0,
   );
   const runs = new RunStarter(realtime, { signal: shutdown.signal });
-  const jobs: JobPublisher & JobQueueOrder =
-    inMemoryJobs ?? new RunJobPublisher(prisma, new GraphileJobPublisher(pool, prisma), runs);
+  const jobs: JobPublisher & JobQueueOrder = withWakeTimers(
+    inMemoryJobs ?? new RunJobPublisher(prisma, new GraphileJobPublisher(pool, prisma), runs),
+  );
   foundation.useJobs(jobs);
   const connectors = createConnectorRuntime(env, { prisma, secrets, events, jobs });
   const sandbox = await createRunSandbox(sandboxProvider, {
@@ -313,6 +315,7 @@ async function main() {
     { messagingDelivery, teamChat },
   );
   let stopHealth: (() => Promise<void>) | undefined;
+  let stopReconciliation: { stop(): Promise<void> } | undefined;
   let stopping = false;
   let stopped: Promise<void> | undefined;
   const stop = () =>
@@ -322,6 +325,7 @@ async function main() {
       stopStallWatch();
       try {
         await stopHealth?.();
+        await stopReconciliation?.stop();
         await reconciler.stop();
         await jobHost.stop();
         await email?.drain?.();
@@ -392,7 +396,7 @@ async function main() {
     }
   }
   if (stopping) return;
-  reconciler.start();
+  stopReconciliation = await startReconciliation(reconciler);
   // Docker restarts an exited worker but not an unhealthy one. A runner that stays down while the
   // database answers gets a fresh process; during an outage the runner relaunches by itself, and
   // a restarted worker would only fail its startup against the same database.

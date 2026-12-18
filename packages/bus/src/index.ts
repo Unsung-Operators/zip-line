@@ -10,6 +10,11 @@ export * from "./aws-driver.js";
 export * from "./filter.js";
 export * from "./memory-driver.js";
 export * from "./payload-store.js";
+export * from "./schedule/eventbridge-scheduler.js";
+export * from "./schedule/index.js";
+export * from "./schedule/memory-scheduler.js";
+export * from "./schedule/types.js";
+export * from "./schedule/wake-latency.js";
 export * from "./types.js";
 
 type BusEnv = Record<string, string | undefined>;
