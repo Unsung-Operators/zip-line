@@ -1,3 +1,4 @@
+import { stoppedComputer } from "@rakazo/core";
 import { describe, expect, it } from "vitest";
 import type { ComputerCreate, ComputerStore } from "../computers/computer-store.js";
 
@@ -178,7 +179,7 @@ export function describeComputerContract(
         await store.update(unstamped.id, { state: "running" });
         // Stopped after running: drops out again.
         await store.update(stopped.id, { state: "running", runningSince: at(3) });
-        await store.update(stopped.id, { state: "stopped", runningSince: null });
+        await store.update(stopped.id, stoppedComputer({ machine: "kept", control: "keep" }));
 
         const ids = (await store.listRunning()).map((computer) => computer.id);
         expect(ids).toContain(running.id);

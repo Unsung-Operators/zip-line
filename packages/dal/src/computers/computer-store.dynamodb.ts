@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { RELEASED_CONTROL, stoppedComputer } from "@rakazo/core";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { SELF_SORT_KEY, systemKey } from "../dynamodb/keys.js";
 import type {
@@ -184,17 +185,13 @@ export function createDynamoComputerStore(handle: DynamoHandle): ComputerStore {
         homeDiskId: null,
         homeDiskMountTokenId: null,
         kind: input.kind,
+        ...stoppedComputer({ machine: "gone", control: "release" }),
+        ...RELEASED_CONTROL,
         providerRef: null,
-        state: "stopped",
-        controlHolder: "none",
-        controlLeaseId: null,
-        controlLeaseExpiresAt: null,
-        controlBotId: null,
-        controlUserId: null,
+        runningSince: null,
         controlFence: 0,
         screenUrl: null,
         screenGeneration: 0,
-        runningSince: null,
         size: "standard",
         runningSize: null,
         runningSizeSince: null,
