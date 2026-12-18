@@ -1,6 +1,8 @@
 import type { OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { McpServerHealth } from "@rakazo/contracts";
 import { MCP_OAUTH_CLIENT_REQUIRED } from "@rakazo/contracts";
+import type { McpServerHealthStore } from "@rakazo/dal";
+import { createPostgresMcpServerHealthStore } from "@rakazo/dal";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 
@@ -84,10 +86,11 @@ export async function recordMcpServerHealth(
   /** Only record it while the server still has this revision, so a result about old
    * settings never replaces one about the current settings. */
   revision?: number,
+  /** The health store of the configured backend; the Postgres one over `prisma` when omitted. */
+  store: McpServerHealthStore = createPostgresMcpServerHealthStore(prisma),
 ): Promise<void> {
   try {
-    const where = { id: serverId, ...(revision === undefined ? {} : { revision }) };
-    await writeMcpServerHealth(prisma, where, update);
+    await store.record(serverId, update, revision === undefined ? undefined : { revision });
   } catch (error) {
     getLogger().error("mcp server health write failed", error, { "mcp.server.id": serverId });
   }
