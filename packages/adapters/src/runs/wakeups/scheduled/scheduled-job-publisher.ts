@@ -39,7 +39,15 @@ export function createTimerJobPublisher<P extends JobPublisher>(
   });
 }
 
+function isTimedJob(value: unknown): value is BackgroundJob {
+  const name = (value as { name?: unknown } | null)?.name;
+  return typeof name === "string" && TIMED_JOBS.has(name as BackgroundJobName);
+}
+
 /** Handles a fired timer: puts the carried job on the queue to run now. */
 export function jobFromWake(inner: Pick<JobPublisher, "enqueue">) {
-  return (envelope: { payload: unknown }) => inner.enqueue(envelope.payload as BackgroundJob);
+  return async (envelope: { payload: unknown }) => {
+    if (!isTimedJob(envelope.payload)) throw new Error("Wake timer carried an unknown job");
+    await inner.enqueue(envelope.payload);
+  };
 }
