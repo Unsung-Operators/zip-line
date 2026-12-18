@@ -179,7 +179,7 @@ describe("computer boot", () => {
         where: {
           computerId: "computer-1",
           botId: "bot-1",
-          OR: [{ expiresAt: { lt: expect.any(Date) } }],
+          OR: [{ expiresAt: { lte: expect.any(Date) } }],
         },
       }),
     );
