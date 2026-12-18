@@ -578,6 +578,7 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       <<: *app-environment
+      ACCOUNT_ORG_BOT_MODE:
       CREDIT_WALLET_MODE:
       # Sign-in, sessions, billing and inbound webhooks: API only.
       # Where the ingress forwards to: the inbound listener, never the app port.
