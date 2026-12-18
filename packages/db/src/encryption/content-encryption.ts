@@ -655,7 +655,12 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
       const where = isRecord(args.where) ? args.where : {};
       if (typeof where.id !== "string")
         throw new Error(`Encrypted ${model} content must be updated by id`);
-      const context = await ring.rowContext(spec.table, where.id);
+      const context =
+        operation === "update"
+          ? await ring.rowContext(spec.table, where.id)
+          : await ring.findRowContext(spec.table, where.id);
+      // A bulk update of a row that does not exist matches nothing, so there is nothing to seal.
+      if (!context) return args;
       return { ...args, data: await seal(spec, args.data as RecordValue, where.id, context) };
     }
     return args;

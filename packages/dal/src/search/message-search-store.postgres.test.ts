@@ -37,7 +37,6 @@ describeMessageSearchContract(
       data: {
         spaceId: identity.spaceId,
         userId: identity.userId,
-        botId: identity.botId,
         parentThreadId: thread.id,
       },
     });
