@@ -42,7 +42,7 @@ export type McpServerRecord = {
 type Owner = { readonly spaceId: string; readonly userId: string };
 
 /** The fields a new server may set; omitted ones take the column defaults. */
-export type McpServerCreate = Owner &
+type McpServerCreate = Owner &
   Pick<McpServerRecord, "slug" | "name" | "transport"> &
   Partial<
     Omit<
