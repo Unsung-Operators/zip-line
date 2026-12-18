@@ -1,5 +1,5 @@
 /** Looks up a thread inside a Space; undefined when it does not exist there. */
-export type ThreadLookup = (
+type ThreadLookup = (
   spaceId: string,
   threadId: string,
 ) => Promise<{ memberUserId?: string | null } | undefined>;
@@ -19,7 +19,7 @@ function parseSocketOwner(owner: string): { userId: string; spaceId: string } | 
 
 /**
  * Whether a user may listen to a topic. The prefixes are the topics the browser can follow
- * (`threadTopic`, `chatAlertTopic`, the space, organization and roster change topics). Per-user
+ * (the thread, chat-alert, space, organization and roster change topics). Per-user
  * topics must name the user; Space topics must name the Space the ticket was issued for.
  * Anything else, including server-internal topics, is refused. Without a thread lookup,
  * thread topics are refused too.

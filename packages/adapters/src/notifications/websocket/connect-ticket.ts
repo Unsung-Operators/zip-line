@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /** What a signed ticket proves: the API checked this user's session and Space membership. */
-export type SocketTicketClaims = { userId: string; spaceId: string };
+type SocketTicketClaims = { userId: string; spaceId: string };
 
 const TICKET_TTL_SECONDS = 60;
 
