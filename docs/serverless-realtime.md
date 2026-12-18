@@ -28,7 +28,30 @@ response streaming were not built.
 
 `REALTIME_DRIVER=websocket`, `REALTIME_WS_ENDPOINT`, `DYNAMODB_TABLE`, `BUS_DRIVER=aws`. Default is unchanged.
 
+## Socket Lambda, grants and CDK (slice 2)
+
+- The socket Lambda (`lambda-entry.ts`, wrapped by `createSocketLambda`) runs `createSocketRouter` for every
+  route. Connection ids and the replay log use the main table under `SYS#` keys, so it holds no database
+  connection and never reads the session store.
+- **Auth is signed grants** (`grant.ts`, HMAC-SHA256 with `REALTIME_WS_SECRET`). A signed-in member calls
+  `POST /api/realtime/ticket` on the API (session cookie or bearer):
+  - no body: a 60 s **connect ticket**, sent as `?ticket=` in the socket URL; `$connect` checks it.
+  - `{ "topic": "thread:<id>" }`: the API checks the member may read that topic and returns a 5 min
+    **topic grant**, sent as `grant` in the subscribe frame. The Lambda checks the signature, user and topic.
+  - Allowed topics: `chat-alerts:` and `roster-user:` for the member's own id, `roster-space:` and
+    `space-changes:` for their Space, `thread:` for a thread in their Space that is shared or their own
+    private chat. Any other topic kind is refused until it is listed in `realtime-socket-routes.ts`.
+  - With no `REALTIME_WS_SECRET` the route is not mounted, so the default deployment is unchanged.
+- **CDK** (`infra/cdk`): the socket Lambda gets the main table (read/write), the secret ARN
+  (`REALTIME_WS_SECRET_ARN`, read from Secrets Manager at cold start, never in the template), and the
+  `$connect`, `$disconnect` and `$default` routes that already existed. The API, worker and executors get
+  `REALTIME_WS_ENDPOINT` and `execute-api:ManageConnections`. A new secret `<stage>-realtime-ws-secret` holds the key.
+- The Lambda is bundled by `infra/cdk/scripts/build-socket-lambda.mjs`, run as the `build` step in `cdk.json`.
+  It needs the repo's dependencies installed (esbuild); without them the Lambda keeps the placeholder handler.
+- Client: `createRealtimeSocket` takes `open()` (may be async, to fetch a ticket) and `grantFor(topic)`.
+
 ## Not done
 
-CDK for the WebSocket API, routes and IAM; the Lambda that calls `createSocketRouter`; wiring the web app's
-live hooks to `createRealtimeSocket`; payloads over 100 KB are rejected.
+The web app's live hooks do not use `createRealtimeSocket` yet. Deploy needs `pnpm install` at the repo root
+before `cdk deploy` (a workflow change) and the same secret value in the API's `REALTIME_WS_SECRET`.
+Payloads over 100 KB are rejected.

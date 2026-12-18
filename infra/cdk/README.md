@@ -30,7 +30,7 @@ pnpm run synth    # no AWS credentials needed: account and region are fixed, no 
 - S3 buckets `-workspace-cache-<account>` (30-day expiry) and `-payloads-<account>` (7-day), private.
 - Placeholder Lambdas (inline code): `-api` behind an HTTP API, `-socket` behind a WebSocket API,
   `-worker` on the jobs/wakeups/fanout queues, and run executors per size tier
-  (`-executor-small|medium|large|xlarge`: 512 MB / 2 GB / 4 GB / 10 GB, 15 min). Real code lands in #13/#14/#7.
+  (`-executor-small|medium|large|xlarge`: 512 MB / 2 GB / 4 GB / 10 GB, 15 min). Real code lands in #13/#14; `-socket` runs the real router (#7) once `scripts/build-socket-lambda.mjs` has bundled it (the `build` step in `cdk.json`, needs the repo's dependencies installed).
 - EventBridge Scheduler group `-routines` and role `-scheduler` (may publish to the bus only).
 - Least-privilege grants per function, log groups with retention. No VPC, NAT, EC2, RDS or EFS.
 

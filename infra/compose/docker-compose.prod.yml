@@ -19,6 +19,7 @@ x-app-environment: &app-environment # Runtime
   REALTIME_DATABASE_URL:
   REALTIME_DRIVER:
   REALTIME_WS_ENDPOINT:
+  REALTIME_WS_SECRET:
   DB_POOL_MAX:
   DATA_DIR: /data
   ENCRYPTION_KEY:

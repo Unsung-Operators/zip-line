@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { StackProps } from "aws-cdk-lib";
 import {
   aws_apigatewayv2 as apigw,
@@ -12,6 +14,7 @@ import {
   Stack,
   aws_s3 as s3,
   aws_scheduler as scheduler,
+  aws_secretsmanager as secretsmanager,
   aws_sns as sns,
   aws_lambda_event_sources as sources,
   aws_sqs as sqs,
@@ -131,7 +134,13 @@ export class ZiplineServerlessStack extends Stack {
     }
 
     // --- Lambdas (placeholders until #13/#14/#7 ship real code) -------------------------------
-    const fn = (id: string, role: string, memorySize: number, timeout: Duration) => {
+    const fn = (
+      id: string,
+      role: string,
+      memorySize: number,
+      timeout: Duration,
+      code: lambda.Code = lambda.Code.fromInline(PLACEHOLDER_HANDLER),
+    ) => {
       const functionName = `${name}-${role}`;
       const logGroup = new logs.LogGroup(this, `${id}Logs`, {
         logGroupName: `/aws/lambda/${functionName}`,
@@ -143,7 +152,7 @@ export class ZiplineServerlessStack extends Stack {
         runtime: lambda.Runtime.NODEJS_22_X,
         architecture: lambda.Architecture.ARM_64,
         handler: "index.handler",
-        code: lambda.Code.fromInline(PLACEHOLDER_HANDLER),
+        code,
         memorySize,
         timeout,
         logGroup,
@@ -162,9 +171,26 @@ export class ZiplineServerlessStack extends Stack {
     bus.grantPublish(api);
     payloads.grantReadWrite(api);
 
-    const socket = fn("Socket", "socket", 256, Duration.seconds(10));
-    connections.grantReadWriteData(socket);
-    table.grantReadData(socket);
+    // The socket Lambda runs the real router (B3, #7) when `scripts/build-socket-lambda.mjs` has
+    // bundled it (the `build` step in cdk.json); otherwise it keeps the placeholder handler.
+    const socketBundle = fileURLToPath(new URL("../dist/socket", import.meta.url));
+    const socketCode = existsSync(`${socketBundle}/index.js`)
+      ? lambda.Code.fromAsset(socketBundle)
+      : undefined;
+    const socket = fn("Socket", "socket", 256, Duration.seconds(10), socketCode);
+    // Signs and checks the connect and topic grants. The API holds the same value in
+    // REALTIME_WS_SECRET; the Lambda reads it at cold start, so it is never in the template.
+    const grantSecret = new secretsmanager.Secret(this, "RealtimeGrantSecret", {
+      secretName: `${name}-realtime-ws-secret`,
+      description: "HMAC key for WebSocket connect and topic grants (B3).",
+      generateSecretString: { passwordLength: 48, excludePunctuation: true },
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    grantSecret.grantRead(socket);
+    // Connection ids and the replay log live in the main table under SYS# keys.
+    table.grantReadWriteData(socket);
+    socket.addEnvironment("DYNAMODB_TABLE", table.tableName);
+    socket.addEnvironment("REALTIME_WS_SECRET_ARN", grantSecret.secretArn);
 
     const executors = {} as Record<SizeTier, lambda.Function>;
     for (const [tier, memory] of Object.entries(SIZE_TIERS) as [SizeTier, number][]) {
@@ -209,8 +235,13 @@ export class ZiplineServerlessStack extends Stack {
       stageName: config.stage,
       autoDeploy: true,
     });
-    for (const f of [worker, socket, ...Object.values(executors)]) {
+    for (const f of [api, worker, socket, ...Object.values(executors)]) {
       webSocketApi.grantManageConnections(f);
+    }
+    // Publishers push through the stage's management endpoint (REALTIME_DRIVER=websocket).
+    const managementEndpoint = `https://${webSocketApi.apiId}.execute-api.${config.region}.amazonaws.com/${this.webSocketStage.stageName}`;
+    for (const f of [api, worker, ...Object.values(executors)]) {
+      f.addEnvironment("REALTIME_WS_ENDPOINT", managementEndpoint);
     }
 
     // --- Routines: EventBridge Scheduler one-shots (#8) ---------------------------------------
@@ -253,6 +284,7 @@ export class ZiplineServerlessStack extends Stack {
 
     new CfnOutput(this, "HttpApiUrl", { value: this.httpApi.apiEndpoint });
     new CfnOutput(this, "WebSocketUrl", { value: this.webSocketStage.url });
+    new CfnOutput(this, "RealtimeGrantSecretArn", { value: grantSecret.secretArn });
     new CfnOutput(this, "BusTopicArn", { value: bus.topicArn });
     new CfnOutput(this, "TableName", { value: table.tableName });
   }
