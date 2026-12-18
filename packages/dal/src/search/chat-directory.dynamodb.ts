@@ -19,10 +19,9 @@ import { SearchScopeUnsupportedError } from "./message-search-store.js";
  * in the application.
  *
  * Writers: the sub-thread store puts the sub-thread's item in the same transaction as the thread
- * item and deletes/re-puts it on close/reopen (`subThreadIndexItem`). Main chats are created
- * outside the DAL (bot, group and member-thread creation are Prisma code that runs only on
- * Postgres), so `putChatIndexItem` is the write a DynamoDB main-chat creator must call in the
- * same transaction as the thread item; nothing in the DAL creates main chats yet.
+ * item and deletes/re-puts it on close/reopen (`subThreadIndexItem`). The `MainChatStore` puts a
+ * main chat's item (`chatIndexItem`) in the transaction that creates the chat and keeps its name,
+ * archived flag and group members current (`syncChatIndex`).
  */
 const MAX_INDEXED = 2000;
 
@@ -60,20 +59,22 @@ export const subThreadIndexKey = (spaceId: string, threadId: string) => ({
   sk: threadId,
 });
 
+/** The index item of a main chat (see the key design above). */
+export function chatIndexItem(entry: ChatIndexEntry) {
+  return {
+    pk: indexKey(entry.spaceId),
+    sk: entry.threadId,
+    entity: "ChatIndex",
+    v: 1,
+    ...entry,
+  };
+}
+
+export const chatIndexKey = subThreadIndexKey;
+
 export async function putChatIndexItem(handle: DynamoHandle, entry: ChatIndexEntry) {
   const { PutCommand } = await import("@aws-sdk/lib-dynamodb");
-  await handle.doc.send(
-    new PutCommand({
-      TableName: handle.table,
-      Item: {
-        pk: indexKey(entry.spaceId),
-        sk: entry.threadId,
-        entity: "ChatIndex",
-        v: 1,
-        ...entry,
-      },
-    }),
-  );
+  await handle.doc.send(new PutCommand({ TableName: handle.table, Item: chatIndexItem(entry) }));
 }
 
 type Item = Record<string, unknown>;
