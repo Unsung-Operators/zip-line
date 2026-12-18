@@ -26,6 +26,7 @@ import type {
 } from "@rakazo/adapters";
 import {
   BillingEmulator,
+  BusJobQueue,
   CodexCatalogCache,
   closeServerFoundation,
   configuredMessaging,
@@ -69,6 +70,7 @@ import {
   withHostComputerScreen,
 } from "@rakazo/adapters";
 import { createAuth, emailCopyAvailable, isBlockedAuthPath } from "@rakazo/auth";
+import { createBusFromEnv } from "@rakazo/bus";
 import type { ModelCredential } from "@rakazo/contracts";
 import { isLocalhostOrLoopbackIp, SERVER_BUILD_HEADER } from "@rakazo/contracts";
 import { encryptionKeyWarning } from "@rakazo/core/node/secrets-guard";
@@ -291,7 +293,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const inMemoryJobs = env.wakeupDriver === "memory" ? new InMemoryJobQueue() : undefined;
   // prismaOverride skips createDb, so there is no shared pool; keep a bounded one for jobs.
   let ownedJobPool: Pool | undefined;
-  if (!inMemoryJobs && !created.pool) {
+  const busJobs = env.wakeupDriver === "bus" ? new BusJobQueue(createBusFromEnv()) : undefined;
+  if (!inMemoryJobs && !busJobs && !created.pool) {
     ownedJobPool = createPool(env.databaseUrl, {
       poolMax: parsePositiveInteger(process.env.DB_POOL_MAX, 4),
       applicationName: "rakazo-api-jobs",
@@ -306,13 +309,14 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     inMemoryJobs ??
     new RunJobPublisher(
       prisma,
-      new GraphileJobPublisher(
-        jobPool ??
-          (() => {
-            throw new Error("Graphile job publisher requires a PostgreSQL pool");
-          })(),
-        prisma,
-      ),
+      busJobs ??
+        new GraphileJobPublisher(
+          jobPool ??
+            (() => {
+              throw new Error("Graphile job publisher requires a PostgreSQL pool");
+            })(),
+          prisma,
+        ),
       runs!,
     );
   foundation.useJobs(jobs);
