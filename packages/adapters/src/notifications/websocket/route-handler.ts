@@ -5,7 +5,6 @@ import type {
   SocketClientMessage,
   SocketServerMessage,
 } from "./types.js";
-import { encodeServerMessage } from "./websocket-fanout.js";
 
 /** The parts of an API Gateway v2 WebSocket event the router reads. */
 type SocketRouteEvent = {
@@ -22,11 +21,14 @@ type SocketRouteOptions = {
   /** Sign-in check at `$connect`; reject to refuse the socket. Uses the existing session. */
   authenticate(event: SocketRouteEvent): Promise<{ userId: string } | null>;
   /** Whether this user may listen to a topic. */
-  authorize(userId: string, topic: string): Promise<boolean>;
+  authorize(userId: string, topic: string, grant?: string): Promise<boolean>;
   replayLimit?: number;
 };
 
 const OK = { statusCode: 200 };
+
+// Kept local so the socket Lambda bundle does not pull in the fanout and its logging.
+const encodeServerMessage = (message: SocketServerMessage) => JSON.stringify(message);
 
 function parseClientMessage(body: string | null | undefined): SocketClientMessage | undefined {
   if (!body) return undefined;
@@ -40,6 +42,7 @@ function parseClientMessage(body: string | null | undefined): SocketClientMessag
         action: "subscribe",
         topic: value.topic,
         ...(typeof value.since === "string" ? { since: value.since } : {}),
+        ...(typeof value.grant === "string" ? { grant: value.grant } : {}),
       };
     }
   } catch {
@@ -85,7 +88,7 @@ export function createSocketRouter(options: SocketRouteOptions) {
       return OK;
     }
     const userId = await options.connections.ownerOf(connectionId);
-    if (!userId || !(await options.authorize(userId, message.topic))) {
+    if (!userId || !(await options.authorize(userId, message.topic, message.grant))) {
       await send(connectionId, { type: "error", topic: message.topic, reason: "forbidden" });
       return { statusCode: 403 };
     }

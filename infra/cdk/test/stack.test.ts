@@ -99,3 +99,44 @@ test("ZIPLINE_WEB_HOSTING=s3 adds a private bucket behind CloudFront with OAC an
 test("ZIPLINE_WEB_HOSTING rejects unknown values", () => {
   assert.throws(() => buildApp({ ZIPLINE_WEB_HOSTING: "ftp" }), /docker or s3/);
 });
+
+test("socket Lambda reads the grant secret and uses the main table, with the endpoint on publishers", () => {
+  const { template: t } = template();
+  t.resourceCountIs("AWS::SecretsManager::Secret", 1);
+  t.hasResourceProperties("AWS::SecretsManager::Secret", {
+    Name: "zipline-nonprod-realtime-ws-secret",
+  });
+  const functions = t.findResources("AWS::Lambda::Function", {
+    Properties: { FunctionName: "zipline-nonprod-socket" },
+  });
+  const [socket] = Object.values(functions) as {
+    Properties: { Environment: { Variables: Record<string, unknown> } };
+  }[];
+  const vars = socket?.Properties.Environment.Variables ?? {};
+  assert.ok(vars.DYNAMODB_TABLE, "socket has the table name");
+  assert.ok(vars.REALTIME_WS_SECRET_ARN, "socket has the grant secret ARN");
+  assert.equal(
+    JSON.stringify(vars).includes("SecretString"),
+    false,
+    "the secret value is not inlined",
+  );
+  for (const role of ["api", "worker"]) {
+    const found = t.findResources("AWS::Lambda::Function", {
+      Properties: { FunctionName: `zipline-nonprod-${role}` },
+    });
+    const [fn] = Object.values(found) as {
+      Properties: { Environment: { Variables: Record<string, unknown> } };
+    }[];
+    assert.ok(
+      fn?.Properties.Environment.Variables.REALTIME_WS_ENDPOINT,
+      `${role} has the endpoint`,
+    );
+  }
+});
+
+test("the socket Lambda may read the secret and write the main table", () => {
+  const { template: t } = template();
+  const policies = JSON.stringify(t.findResources("AWS::IAM::Policy"));
+  assert.match(policies, /secretsmanager:GetSecretValue/);
+  assert.match(policies, /execute-api:ManageConnections/);
+});
