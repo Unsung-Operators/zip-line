@@ -50,7 +50,7 @@ export type RoutineRecord = {
 type Immutable = "id" | "spaceId" | "createdAt" | "updatedAt";
 
 /** Fields a caller may leave out take the column defaults of today's `routines` table. */
-export type NewRoutine = Pick<RoutineRecord, "spaceId" | "botId" | "userId" | "name" | "prompt"> &
+type NewRoutine = Pick<RoutineRecord, "spaceId" | "botId" | "userId" | "name" | "prompt"> &
   Partial<Omit<RoutineRecord, Immutable | "botId" | "userId" | "name" | "prompt">>;
 
 export type RoutinePatch = Partial<Omit<RoutineRecord, Immutable>>;
