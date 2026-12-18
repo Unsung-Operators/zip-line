@@ -16,6 +16,14 @@ import type { CreditFundingMode, CreditWallet, CreditWalletStore } from "./credi
 const ENTITY = "CreditWallet";
 const ATTEMPTS = 6;
 
+const NAMES = {
+  "#entity": "entity",
+  "#v": "v",
+  "#mode": "mode",
+  "#pending": "pendingCreditCheckout",
+  "#balance": "balanceMicros",
+} as const;
+
 type Item = Record<string, unknown>;
 
 const keyOf = (organizationId: string) => ({
@@ -63,13 +71,9 @@ export function createDynamoCreditWalletStore(handle: DynamoHandle): CreditWalle
           Key: keyOf(organizationId),
           UpdateExpression: `${expression}, #entity = :entity ADD #v :one`,
           ConditionExpression: condition,
-          ExpressionAttributeNames: {
-            "#entity": "entity",
-            "#v": "v",
-            "#mode": "mode",
-            "#pending": "pendingCreditCheckout",
-            "#balance": "balanceMicros",
-          },
+          ExpressionAttributeNames: Object.fromEntries(
+            Object.entries(NAMES).filter(([alias]) => `${expression} ${condition}`.includes(alias)),
+          ),
           ExpressionAttributeValues: { ":entity": ENTITY, ":one": 1, ...values },
         }),
       );

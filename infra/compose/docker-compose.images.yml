@@ -56,7 +56,6 @@ x-app-environment: &app-environment # Runtime
   WAKEUP_DRIVER: graphile
   RECONCILER_MODE:
   SWEEP_MODE:
-  CREDIT_WALLET_MODE:
   AGENT_RUNTIME: pi
   API_URL: ${API_URL:-http://127.0.0.1:5173}
   MAX_UPLOAD_SIZE_MB:
@@ -578,6 +577,7 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       <<: *app-environment
+      CREDIT_WALLET_MODE:
       # Sign-in, sessions, billing and inbound webhooks: API only.
       # Where the ingress forwards to: the inbound listener, never the app port.
       INGRESS_UPSTREAM_URL: http://api:${INGRESS_PORT:-3101}
