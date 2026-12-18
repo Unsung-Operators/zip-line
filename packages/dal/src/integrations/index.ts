@@ -8,6 +8,9 @@ import { createPostgresMcpServerAssignmentStore } from "./mcp-server-assignment-
 import { createDynamoMcpServerHealthStore } from "./mcp-server-health-store.dynamodb.js";
 import { MCP_SERVER_HEALTH_STORE } from "./mcp-server-health-store.js";
 import { createPostgresMcpServerHealthStore } from "./mcp-server-health-store.postgres.js";
+import { createDynamoMcpServerStore } from "./mcp-server-store.dynamodb.js";
+import { MCP_SERVER_STORE } from "./mcp-server-store.js";
+import { createPostgresMcpServerStore } from "./mcp-server-store.postgres.js";
 
 export * from "./mcp-oauth-session-store.js";
 export { createPostgresMcpOAuthSessionStore } from "./mcp-oauth-session-store.postgres.js";
@@ -15,6 +18,8 @@ export * from "./mcp-server-assignment-store.js";
 export { createPostgresMcpServerAssignmentStore } from "./mcp-server-assignment-store.postgres.js";
 export * from "./mcp-server-health-store.js";
 export { createPostgresMcpServerHealthStore } from "./mcp-server-health-store.postgres.js";
+export * from "./mcp-server-store.js";
+export { createPostgresMcpServerStore } from "./mcp-server-store.postgres.js";
 
 registerStore(MCP_SERVER_HEALTH_STORE, {
   postgres: ({ postgres }) => {
@@ -48,5 +53,16 @@ registerStore(MCP_SERVER_ASSIGNMENT_STORE, {
     if (!dynamodb)
       throw new Error("McpServerAssignmentStore on dynamodb needs the DynamoDB handle.");
     return createDynamoMcpServerAssignmentStore(dynamodb);
+  },
+});
+
+registerStore(MCP_SERVER_STORE, {
+  postgres: ({ postgres }) => {
+    if (!postgres) throw new Error("McpServerStore on postgres needs the database client.");
+    return createPostgresMcpServerStore(postgres);
+  },
+  dynamodb: ({ dynamodb }) => {
+    if (!dynamodb) throw new Error("McpServerStore on dynamodb needs the DynamoDB handle.");
+    return createDynamoMcpServerStore(dynamodb);
   },
 });
