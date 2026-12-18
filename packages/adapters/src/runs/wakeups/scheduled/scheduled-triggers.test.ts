@@ -115,7 +115,9 @@ describe("trigger job publisher", () => {
     } as unknown as JobPublisher;
     let signalled = 0;
     const jobs = createTriggerJobPublisher(inner, { jobEnqueued: async () => void signalled++ });
-    await expect(jobs.enqueue({ name: "history.compact", payload: {} })).rejects.toThrow("db down");
+    await expect(
+      jobs.enqueue({ name: "history.compact", payload: { threadId: "t" } }),
+    ).rejects.toThrow("db down");
     expect(signalled).toBe(0);
   });
 });
