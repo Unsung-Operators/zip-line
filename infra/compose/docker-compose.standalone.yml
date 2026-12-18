@@ -726,7 +726,6 @@ services:
       WAKEUP_DRIVER: graphile
       RECONCILER_MODE:
       SWEEP_MODE:
-      ACCOUNT_ORG_BOT_MODE:
       AGENT_RUNTIME: pi
       API_URL: ${API_URL:-${RAKAZO_PUBLIC_URL:-http://127.0.0.1:5173}}
       MAX_UPLOAD_SIZE_MB:
