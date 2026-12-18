@@ -61,7 +61,7 @@ export type BotCreate = Pick<BotRecord, "spaceId" | "userId" | "name" | "color">
   };
 
 /** The fields `update` can change. The space, owner and spawn key stay as created. */
-export type BotChanges = Partial<Omit<BotRecord, Immutable>>;
+type BotChanges = Partial<Omit<BotRecord, Immutable>>;
 
 export interface BotStore {
   /**

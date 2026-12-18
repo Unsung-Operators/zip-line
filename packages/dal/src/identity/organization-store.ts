@@ -13,12 +13,12 @@ export type OrganizationRecord = {
   readonly createdAt: Date;
 };
 
-export type OrganizationCreate = Pick<OrganizationRecord, "name" | "slug"> &
+type OrganizationCreate = Pick<OrganizationRecord, "name" | "slug"> &
   Partial<Pick<OrganizationRecord, "logo" | "metadata" | "allowedDomains" | "createdAt">> & {
     readonly id?: string;
   };
 
-export type OrganizationChanges = Partial<
+type OrganizationChanges = Partial<
   Pick<OrganizationRecord, "name" | "logo" | "metadata" | "allowedDomains">
 >;
 

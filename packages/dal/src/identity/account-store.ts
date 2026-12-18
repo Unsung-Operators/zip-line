@@ -21,13 +21,13 @@ export type AccountRecord = {
   readonly updatedAt: Date;
 };
 
-export type AccountCreate = Pick<AccountRecord, "userId" | "accountId" | "providerId"> &
+type AccountCreate = Pick<AccountRecord, "userId" | "accountId" | "providerId"> &
   Partial<
     Omit<AccountRecord, "id" | "userId" | "accountId" | "providerId" | "createdAt" | "updatedAt">
   > & { readonly id?: string };
 
 /** The fields `update` can change; the user and the provider identity stay as created. */
-export type AccountChanges = Partial<
+type AccountChanges = Partial<
   Omit<AccountRecord, "id" | "userId" | "accountId" | "providerId" | "createdAt" | "updatedAt">
 >;
 
