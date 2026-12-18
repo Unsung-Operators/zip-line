@@ -14,12 +14,12 @@ import {
 import {
   CARD_TITLE_ESCAPED_CHARACTERS,
   containsSecret,
-  escapeSearchWildcards,
   redactSecrets,
   textEditsGiven,
   watchToolRefusal,
 } from "@rakazo/core";
-import type { Prisma } from "@rakazo/db";
+import type { PageScope, PageStore } from "@rakazo/dal";
+import { createPostgresPageStore } from "@rakazo/dal";
 import {
   isUniqueViolation,
   pageImageNames,
@@ -76,6 +76,22 @@ function reachablePages(ctx: RunContext) {
   });
 }
 
+/** The same reach as `reachablePages`, as the page store takes it. */
+function pageScope(ctx: RunContext): PageScope {
+  const { run, bot } = ctx;
+  return {
+    spaceId: run.spaceId,
+    userId: run.userId,
+    botId: bot.id,
+    groupId: conversationGroupId(ctx),
+    memberUserId: ctx.privateMemberUserId,
+  };
+}
+
+function pageStoreOf(deps: RunContext["deps"]): PageStore {
+  return deps.pageStore ?? createPostgresPageStore(deps.prisma);
+}
+
 function reachablePage(ctx: RunContext, pageId: string) {
   return { id: pageId, ...reachablePages(ctx) };
 }
@@ -85,25 +101,16 @@ const PageListCursor = z.object({ pageId: Id, updatedAt: IsoDate });
 async function listPages(ctx: RunContext, args: Record<string, unknown>) {
   const query =
     typeof args.query === "string" ? args.query.trim().slice(0, PAGE_TITLE_MAX_LENGTH) : "";
-  let afterCursor: Prisma.PageWhereInput | undefined;
+  let after: { updatedAt: Date; id: string } | undefined;
   if (argumentGiven(args.cursor)) {
     const cursor = PageListCursor.safeParse(args.cursor);
     if (!cursor.success) return { error: "Pass nextCursor from the previous page list." };
-    const updatedAt = new Date(cursor.data.updatedAt);
-    afterCursor = {
-      OR: [{ updatedAt: { lt: updatedAt } }, { updatedAt, id: { lt: cursor.data.pageId } }],
-    };
+    after = { updatedAt: new Date(cursor.data.updatedAt), id: cursor.data.pageId };
   }
-  const reachable = reachablePages(ctx);
-  const rows = await ctx.deps.prisma.page.findMany({
-    where: {
-      ...reachable,
-      ...(query ? { title: { contains: escapeSearchWildcards(query), mode: "insensitive" } } : {}),
-      AND: [...reachable.AND, ...(afterCursor ? [afterCursor] : [])],
-    },
-    select: { id: true, title: true, visibility: true, updatedAt: true },
-    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-    take: PAGE_LIST_MAX_LIMIT + 1,
+  const rows = await pageStoreOf(ctx.deps).listReachable(pageScope(ctx), {
+    ...(query ? { titleContains: query } : {}),
+    ...(after ? { after } : {}),
+    limit: PAGE_LIST_MAX_LIMIT + 1,
   });
   const pages = [];
   let serializedPagesLength = 0;
