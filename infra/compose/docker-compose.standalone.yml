@@ -224,7 +224,6 @@ services:
       WAKEUP_DRIVER: graphile
       RECONCILER_MODE:
       SWEEP_MODE:
-      ACCOUNT_ORG_BOT_MODE:
       AGENT_RUNTIME: pi
       API_URL: ${API_URL:-${RAKAZO_PUBLIC_URL:-http://127.0.0.1:5173}}
       MAX_UPLOAD_SIZE_MB:
@@ -565,6 +564,7 @@ services:
       https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
       no_proxy: ${no_proxy:-${NO_PROXY:-}}
       RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS:
+      ACCOUNT_ORG_BOT_MODE:
       CREDIT_WALLET_MODE:
       INGRESS_UPSTREAM_URL: http://api:${INGRESS_PORT:-3101}
       API_HOST: 0.0.0.0
