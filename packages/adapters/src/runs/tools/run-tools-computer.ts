@@ -7,6 +7,7 @@ import type { ComputerCommand } from "@rakazo/contracts";
 import { COMPUTER_COMMAND_OUTPUT_MAX_CHARS } from "@rakazo/contracts";
 import { redactSecrets } from "@rakazo/core";
 import { sandboxCommandTimeoutMs } from "@rakazo/core/node/sandbox-command";
+import { createPostgresComputerStore } from "@rakazo/dal";
 import { RunHistoryWriteError, releasePayment } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { recordPagePayment } from "../../billing/spending-gate.js";
@@ -176,15 +177,9 @@ async function screenBlocked(ctx: RunContext, look = false): Promise<string | un
     turn: ctx.state.screen.turn,
     look,
     readControl: async () => {
-      const computer = await ctx.deps.prisma.computer.findUnique({
-        where: { id: ctx.computer.stored.id },
-        select: {
-          controlHolder: true,
-          controlLeaseId: true,
-          controlBotId: true,
-          controlFence: true,
-        },
-      });
+      const computer = await createPostgresComputerStore(ctx.deps.prisma).get(
+        ctx.computer.stored.id,
+      );
       if (!computer) return null;
       return {
         held:
