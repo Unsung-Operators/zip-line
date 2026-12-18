@@ -377,7 +377,11 @@ describe("spawned bot archival", () => {
       data: { active: false, nextRunAt: null },
     });
     expect(expireLeases).toHaveBeenCalledWith({
-      where: { botId: { in: ["self-1"] }, runId: { not: "own-run" }, expiresAt: { gt: new Date(0) } },
+      where: {
+        botId: { in: ["self-1"] },
+        runId: { not: "own-run" },
+        expiresAt: { gt: new Date(0) },
+      },
       data: { expiresAt: new Date(0) },
     });
     expect(botUpdate).toHaveBeenCalledWith({
