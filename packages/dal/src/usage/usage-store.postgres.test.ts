@@ -6,6 +6,7 @@ import { createPostgresUsageStore } from "./usage-store.postgres.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const enabled = Boolean(process.env.VERIFY_DATABASE && databaseUrl);
+const inSystem = <T>(fn: () => Promise<T>) => runAsSystem("test fixture", fn);
 let db: ReturnType<typeof createDb> | undefined;
 
 afterAll(async () => {
@@ -28,9 +29,16 @@ describeUsageContract(
     const first = await provision();
     const second = await provision();
     const third = await provision();
+    const store = createPostgresUsageStore(prisma);
     const spaceIds = [first.spaceId, second.spaceId, third.spaceId];
     return {
-      store: createPostgresUsageStore(prisma),
+      // `usage_records` is row-secured; the contract writes for several spaces, so run as system
+      // (reads stay filtered by the scope they pass).
+      store: {
+        append: (e) => inSystem(() => store.append(e)),
+        listRecent: (s, n) => inSystem(() => store.listRecent(s, n)),
+        summarize: (s) => inSystem(() => store.summarize(s)),
+      },
       scope: { spaceId: first.spaceId, userId: first.userId },
       otherSpace: { spaceId: second.spaceId, userId: second.userId },
       otherUser: { spaceId: first.spaceId, userId: third.userId },

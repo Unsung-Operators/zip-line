@@ -40,7 +40,8 @@ describeArtifactContract(
         getMany: (s, ids) => inTenant(() => store.getMany(s, ids)),
         listForBot: (s, b, f) => inTenant(() => store.listForBot(s, b, f)),
         listFamily: (s, i, f) => inTenant(() => store.listFamily(s, i, f)),
-        create: (i) => inTenant(() => store.create(i)),
+        // Seeds other members' private files, which the tenant policy would refuse to insert.
+        create: (i) => runAsSystem("test fixture", () => store.create(i)),
         remove: (s, i) => inTenant(() => store.remove(s, i)),
       };
     };
