@@ -7,7 +7,9 @@ x-app-environment: &app-environment # Runtime
   # The app's own login, subject to row-level security (docs/self-host-configuration.md#database-roles).
   DATABASE_URL: postgres://rakazo_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}
   REALTIME_DATABASE_URL:
+  DYNAMODB_TABLE:
   REALTIME_DRIVER:
+  REALTIME_TICKET_SECRET:
   REALTIME_WS_ENDPOINT:
   DB_POOL_MAX:
   DATA_DIR: /data
@@ -538,6 +540,7 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       <<: *app-environment
+      REALTIME_WS_URL:
       # Sign-in, sessions, billing and inbound webhooks: API only.
       # Where the ingress forwards to: the inbound listener, never the app port.
       INGRESS_UPSTREAM_URL: http://api:${INGRESS_PORT:-3101}

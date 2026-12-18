@@ -74,3 +74,40 @@ describe("realtime socket client", () => {
     });
   });
 });
+
+describe("realtime socket client with an async open", () => {
+  it("connects once the ticket arrives and retries when fetching it fails", async () => {
+    const sockets: FakeSocket[] = [];
+    const timers: (() => void)[] = [];
+    let failNext = true;
+    const client = createRealtimeSocket({
+      open: async () => {
+        if (failNext) {
+          failNext = false;
+          throw new Error("no ticket");
+        }
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      setTimer: (run) => {
+        timers.push(run);
+        return () => {};
+      },
+    });
+    const seen: string[] = [];
+    client.subscribe("thread:1", (payload) => seen.push(payload));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sockets).toHaveLength(0);
+    expect(timers).toHaveLength(1);
+    timers[0]?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sockets).toHaveLength(1);
+    sockets[0]?.onopen?.();
+    expect(sockets[0]?.sent).toEqual([JSON.stringify({ action: "subscribe", topic: "thread:1" })]);
+    sockets[0]?.event("thread:1", "a", "x");
+    expect(seen).toEqual(["x"]);
+  });
+});

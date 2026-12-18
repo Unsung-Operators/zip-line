@@ -20,9 +20,9 @@ type SocketRouteOptions = {
   events: EventLog;
   pusher: ConnectionPusher;
   /** Sign-in check at `$connect`; reject to refuse the socket. Uses the existing session. */
-  authenticate(event: SocketRouteEvent): Promise<{ userId: string } | null>;
-  /** Whether this user may listen to a topic. */
-  authorize(userId: string, topic: string): Promise<boolean>;
+  authenticate(event: SocketRouteEvent): Promise<{ userId: string; owner?: string } | null>;
+  /** Whether the connection's owner (the identity's `owner`, else its user id) may listen to a topic. */
+  authorize(owner: string, topic: string): Promise<boolean>;
   replayLimit?: number;
 };
 
@@ -64,7 +64,7 @@ export function createSocketRouter(options: SocketRouteOptions) {
     if (routeKey === "$connect") {
       const identity = await options.authenticate(event);
       if (!identity) return { statusCode: 401 };
-      await options.connections.setOwner(connectionId, identity.userId);
+      await options.connections.setOwner(connectionId, identity.owner ?? identity.userId);
       return OK;
     }
     if (routeKey === "$disconnect") {
@@ -84,8 +84,8 @@ export function createSocketRouter(options: SocketRouteOptions) {
       await options.connections.removeTopic(connectionId, message.topic);
       return OK;
     }
-    const userId = await options.connections.ownerOf(connectionId);
-    if (!userId || !(await options.authorize(userId, message.topic))) {
+    const owner = await options.connections.ownerOf(connectionId);
+    if (!owner || !(await options.authorize(owner, message.topic))) {
       await send(connectionId, { type: "error", topic: message.topic, reason: "forbidden" });
       return { statusCode: 403 };
     }

@@ -164,6 +164,7 @@ import { settleWithTimeout } from "./messaging/team-chat-startup.js";
 import { recordSignInEnded } from "./models/model-connect-analytics.js";
 import { apiPhoneCalls } from "./phone-calls/app-phone-calls.js";
 import { selectRealtimeFanout } from "./realtime-fanout.js";
+import { mountRealtimeTicketRoute } from "./realtime-ticket.js";
 import type { RouterDeps } from "./router.js";
 import { createRouter, routerEnv } from "./router.js";
 import { handleHttpError } from "./rpc-errors.js";
@@ -841,6 +842,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   mountRpcRoute(app, router, requestSession, env);
   await mountBotAccess(app, { ...routerDeps, router, encryptionKey: env.encryptionKey }, mcpAuth);
   mountExportRoutes(app, { prisma, auth, artifacts, home, sessionActor, env });
+  mountRealtimeTicketRoute(app, { sessionActor, env: process.env });
   mountArtifactHttpRoutes(app, routerDeps, sessionActor, env);
   mountVoiceHttpRoutes(app, { prisma, secrets, env }, (c) => sessionActor(c.req.raw), env);
   mountAccountImportRoute(

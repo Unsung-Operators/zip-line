@@ -8,7 +8,8 @@ export type SocketLike = {
 };
 
 type RealtimeSocketOptions = {
-  open(): SocketLike;
+  /** May be async: the app fetches a fresh sign-in ticket from the API for every connection. */
+  open(): SocketLike | Promise<SocketLike>;
   setTimer?(run: () => void, ms: number): () => void;
   baseDelayMs?: number;
   maxDelayMs?: number;
@@ -36,15 +37,47 @@ export function createRealtimeSocket(options: RealtimeSocketOptions) {
   let attempt = 0;
   let cancelTimer: (() => void) | undefined;
   let stopped = false;
+  let opening = false;
 
   const sendSubscribe = (topic: string) => {
     const since = topics.get(topic)?.last;
     socket?.send(JSON.stringify({ action: "subscribe", topic, ...(since ? { since } : {}) }));
   };
 
+  const scheduleReconnect = () => {
+    const delay = Math.min(max, base * 2 ** attempt);
+    attempt += 1;
+    cancelTimer = setTimer(connect, delay);
+  };
+
   function connect() {
-    if (stopped || socket) return;
-    const current = options.open();
+    if (stopped || socket || opening) return;
+    let pending: SocketLike | Promise<SocketLike>;
+    try {
+      pending = options.open();
+    } catch {
+      scheduleReconnect();
+      return;
+    }
+    if (!("then" in pending)) {
+      attach(pending);
+      return;
+    }
+    opening = true;
+    pending.then(
+      (opened) => {
+        opening = false;
+        if (stopped) opened.close();
+        else attach(opened);
+      },
+      () => {
+        opening = false;
+        if (!stopped) scheduleReconnect();
+      },
+    );
+  }
+
+  function attach(current: SocketLike) {
     socket = current;
     current.onopen = () => {
       ready = true;
@@ -69,9 +102,7 @@ export function createRealtimeSocket(options: RealtimeSocketOptions) {
       socket = undefined;
       ready = false;
       if (stopped) return;
-      const delay = Math.min(max, base * 2 ** attempt);
-      attempt += 1;
-      cancelTimer = setTimer(connect, delay);
+      scheduleReconnect();
     };
   }
 
