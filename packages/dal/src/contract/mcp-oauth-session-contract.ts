@@ -92,7 +92,8 @@ export function describeMcpOAuthSessionContract(
         });
         const notBefore = new Date(Date.now() - 10 * MINUTE);
         expect(await f.store.find({ ...actor, id, notBefore })).toBeUndefined();
-        expect(await f.store.find({ ...actor, id, notBefore: longAgo() })).toBeDefined();
+        const wide = new Date(Date.now() - 240 * MINUTE);
+        expect(await f.store.find({ ...actor, id, notBefore: wide })).toBeDefined();
       }));
 
     it("counts only the actor's own sessions", () =>
