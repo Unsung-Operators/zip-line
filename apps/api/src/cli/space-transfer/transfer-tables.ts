@@ -345,6 +345,7 @@ export const TABLE_PLANS: Readonly<Record<string, TablePlan>> = {
   billing_audit_events: { skip: BILLING },
   usage_records: { skip: BILLING, count: IN_SPACES },
   speech_costs: { skip: BILLING },
+  spend_cap_periods: { skip: BILLING },
   audit_events: { skip: AUDIT },
   audit_event_forwarding: { skip: AUDIT },
   security_events: { skip: AUDIT },
