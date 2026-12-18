@@ -1,5 +1,6 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import {
+  BusJobQueue,
   createTimerJobPublisher,
   jobFromWake,
   reconcilerTimersEnabled,
@@ -49,4 +50,14 @@ export async function startReconciliation(
   }
   const { createBusFromEnv } = await import("@rakazo/bus");
   return subscribeReconcilerTriggers(createBusFromEnv(env), () => reconciler.reconcileOnce());
+}
+
+/**
+ * `WAKEUP_DRIVER=bus`: the job queue and its worker host over the bus (SNS -> SQS), with no
+ * Graphile Worker polling and no LISTEN connection. Undefined for every other driver.
+ */
+export async function createBusJobQueue(env: Env = process.env) {
+  if ((env.WAKEUP_DRIVER ?? "").trim().toLowerCase() !== "bus") return undefined;
+  const { createBusFromEnv } = await import("@rakazo/bus");
+  return new BusJobQueue(createBusFromEnv(env));
 }
