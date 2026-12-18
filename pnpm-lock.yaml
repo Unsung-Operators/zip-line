@@ -823,6 +823,9 @@ importers:
       '@rakazo/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@rakazo/bus':
+        specifier: workspace:*
+        version: link:../../packages/bus
       '@rakazo/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -1305,6 +1308,9 @@ importers:
   packages/bus:
     dependencies:
       '@aws-sdk/client-s3':
+        specifier: 3.1164.0
+        version: 3.1164.0
+      '@aws-sdk/client-scheduler':
         specifier: 3.1164.0
         version: 3.1164.0
       '@aws-sdk/client-sns':
@@ -2047,6 +2053,10 @@ packages:
 
   '@aws-sdk/client-s3@3.1164.0':
     resolution: {integrity: sha512-RCzGDlPFT0vH+rTIW+ukSsdeTC4RuFPDDvTracNW40CES6twgv7OXBXR1oVkhO3u7qY4UECbjF/kJmTSNx7eWQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-scheduler@3.1164.0':
+    resolution: {integrity: sha512-5UjS42WEV5F9noeMntiEVYgqlMcs+rflbjIEW0n7rBS1vFQcVlvlpVpuiTnr8gmXxPejVfDiy4Ud1VdQ08Oaow==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-sns@3.1164.0':
@@ -14587,6 +14597,17 @@ snapshots:
       '@smithy/fetch-http-handler': 5.8.0
       '@smithy/node-http-handler': 4.14.1
       '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-scheduler@3.1164.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.0
+      '@aws-sdk/credential-provider-node': 3.972.94
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.0
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.14.1
+      '@smithy/types': 4.21.0
       tslib: 2.8.1
 
   '@aws-sdk/client-sns@3.1164.0':

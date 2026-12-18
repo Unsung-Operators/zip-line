@@ -49,6 +49,7 @@ x-app-environment: &app-environment # Runtime
   REMOTE_DISK_ENDPOINT:
   REMOTE_DISK_OBJECT_ENDPOINT:
   WAKEUP_DRIVER: graphile
+  RECONCILER_MODE:
   AGENT_RUNTIME: pi
   API_URL: ${API_URL:-http://127.0.0.1:5173}
   MAX_UPLOAD_SIZE_MB:
@@ -692,6 +693,7 @@ services:
       <<: *app-environment
       WEB_ORIGIN: ${WEB_ORIGIN:-http://127.0.0.1:5173}
       GRAPHILE_WORKER_CONCURRENCY:
+      WAKE_SCHEDULER:
       RUN_DRAIN_ENABLED:
     volumes:
       - appdata:/data

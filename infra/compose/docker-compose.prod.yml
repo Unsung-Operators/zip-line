@@ -49,6 +49,7 @@ x-app-environment: &app-environment # Runtime
   REMOTE_DISK_ENDPOINT:
   REMOTE_DISK_OBJECT_ENDPOINT:
   WAKEUP_DRIVER: graphile
+  RECONCILER_MODE:
   AGENT_RUNTIME: pi
   API_URL:
   MAX_UPLOAD_SIZE_MB:
@@ -715,6 +716,7 @@ services:
       <<: *app-environment
       WEB_ORIGIN:
       GRAPHILE_WORKER_CONCURRENCY:
+      WAKE_SCHEDULER:
       # A stopping worker ends the turns it is running before it hands them back, which fits
       # inside stop_grace_period. The deploy starts its replacement first, so nothing waits.
       RUN_DRAIN_ENABLED: ${RUN_DRAIN_ENABLED:-true}
