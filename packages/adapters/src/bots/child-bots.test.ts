@@ -377,7 +377,7 @@ describe("spawned bot archival", () => {
       data: { active: false, nextRunAt: null },
     });
     expect(expireLeases).toHaveBeenCalledWith({
-      where: { botId: { in: ["self-1"] }, runId: { not: "own-run" } },
+      where: { botId: { in: ["self-1"] }, runId: { not: "own-run" }, expiresAt: { gt: new Date(0) } },
       data: { expiresAt: new Date(0) },
     });
     expect(botUpdate).toHaveBeenCalledWith({
@@ -1017,7 +1017,7 @@ describe("destroyBot", () => {
         data: { status: "cancelled" },
       });
       expect(expireExecutionLeases).toHaveBeenCalledWith({
-        where: { runId: { in: ["group-run"] } },
+        where: { runId: { in: ["group-run"] }, expiresAt: { gt: new Date(0) } },
         data: { expiresAt: new Date(0) },
       });
       expect(deleteExecutionLeases).toHaveBeenCalledWith({ where: { botId: { in: ["bot-1"] } } });
