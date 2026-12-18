@@ -1,5 +1,6 @@
 {
   "app": "node --import tsx bin/zipline.ts",
+  "build": "node scripts/build-socket-lambda.mjs",
   "context": {
     "@aws-cdk/core:newStyleStackSynthesis": true
   }

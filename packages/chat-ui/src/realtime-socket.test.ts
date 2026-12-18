@@ -1,3 +1,4 @@
+import { flush } from "@rakazo/core/test-async";
 import { describe, expect, it } from "vitest";
 import type { SocketLike } from "./realtime-socket.js";
 import { createRealtimeSocket } from "./realtime-socket.js";
@@ -72,5 +73,45 @@ describe("realtime socket client", () => {
       action: "unsubscribe",
       topic: "t",
     });
+  });
+});
+
+describe("realtime socket client with grants", () => {
+  it("opens asynchronously and sends each topic's grant with its subscribe", async () => {
+    const sockets: FakeSocket[] = [];
+    const client = createRealtimeSocket({
+      open: async () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      grantFor: async (topic) => `grant-${topic}`,
+      setTimer: () => () => {},
+    });
+    client.subscribe("thread:1", () => {});
+    await flush();
+    sockets[0]?.onopen?.();
+    await flush();
+    expect(JSON.parse(sockets[0]?.sent[0] ?? "{}")).toEqual({
+      action: "subscribe",
+      topic: "thread:1",
+      grant: "grant-thread:1",
+    });
+  });
+
+  it("retries later when opening fails", async () => {
+    const timers: (() => void)[] = [];
+    const client = createRealtimeSocket({
+      open: async () => {
+        throw new Error("ticket refused");
+      },
+      setTimer: (run) => {
+        timers.push(run);
+        return () => {};
+      },
+    });
+    client.subscribe("thread:1", () => {});
+    await flush();
+    expect(timers).toHaveLength(1);
   });
 });

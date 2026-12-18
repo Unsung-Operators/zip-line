@@ -8,7 +8,10 @@ export type SocketLike = {
 };
 
 type RealtimeSocketOptions = {
-  open(): SocketLike;
+  /** Opens a socket; may fetch a fresh connect ticket first. A rejection counts as a drop. */
+  open(): SocketLike | Promise<SocketLike>;
+  /** The API's signed permission for a topic, sent with each subscribe. */
+  grantFor?(topic: string): Promise<string | undefined>;
   setTimer?(run: () => void, ms: number): () => void;
   baseDelayMs?: number;
   maxDelayMs?: number;
@@ -37,14 +40,62 @@ export function createRealtimeSocket(options: RealtimeSocketOptions) {
   let cancelTimer: (() => void) | undefined;
   let stopped = false;
 
-  const sendSubscribe = (topic: string) => {
+  const write = (current: SocketLike | undefined, topic: string, grant?: string) => {
     const since = topics.get(topic)?.last;
-    socket?.send(JSON.stringify({ action: "subscribe", topic, ...(since ? { since } : {}) }));
+    current?.send(
+      JSON.stringify({
+        action: "subscribe",
+        topic,
+        ...(since ? { since } : {}),
+        ...(grant ? { grant } : {}),
+      }),
+    );
   };
 
+  /** Without `grantFor` the frame goes out at once, as before. */
+  const sendSubscribe = (topic: string) => {
+    if (!options.grantFor) return write(socket, topic);
+    const current = socket;
+    options.grantFor(topic).then(
+      (grant) => {
+        if (socket === current && topics.has(topic)) write(current, topic, grant);
+      },
+      () => {}, // No grant, no subscribe; the next reconnect asks again.
+    );
+  };
+
+  const scheduleReconnect = () => {
+    if (stopped) return;
+    const delay = Math.min(max, base * 2 ** attempt);
+    attempt += 1;
+    cancelTimer = setTimer(connect, delay);
+  };
+
+  let opening = false;
   function connect() {
-    if (stopped || socket) return;
-    const current = options.open();
+    if (stopped || socket || opening) return;
+    let opened: SocketLike | Promise<SocketLike>;
+    try {
+      opened = options.open();
+    } catch {
+      return scheduleReconnect();
+    }
+    if (!(opened instanceof Promise)) return attach(opened);
+    opening = true;
+    opened.then(
+      (current) => {
+        opening = false;
+        if (stopped) return current.close();
+        attach(current);
+      },
+      () => {
+        opening = false;
+        scheduleReconnect();
+      },
+    );
+  }
+
+  function attach(current: SocketLike) {
     socket = current;
     current.onopen = () => {
       ready = true;
@@ -68,10 +119,7 @@ export function createRealtimeSocket(options: RealtimeSocketOptions) {
       if (socket !== current) return;
       socket = undefined;
       ready = false;
-      if (stopped) return;
-      const delay = Math.min(max, base * 2 ** attempt);
-      attempt += 1;
-      cancelTimer = setTimer(connect, delay);
+      scheduleReconnect();
     };
   }
 
