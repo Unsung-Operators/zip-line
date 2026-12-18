@@ -326,7 +326,6 @@ jobs:
   # older revision cannot replace a newer waiting one.
   test-integration-shard:
     name: Postgres journeys (${{ matrix.shard }}/4)
-    if: github.event_name != 'pull_request'
     runs-on: ${{ inputs.runner }}
     strategy:
       fail-fast: false
