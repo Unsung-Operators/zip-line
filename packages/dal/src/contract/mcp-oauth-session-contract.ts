@@ -87,7 +87,9 @@ export function describeMcpOAuthSessionContract(
     it("never resolves a session created before notBefore", () =>
       withFixture(async (f) => {
         const actor = await f.newActor();
-        const { id } = await sessionFor(f, actor, { createdAt: longAgo() });
+        const { id } = await sessionFor(f, actor, {
+          createdAt: new Date(Date.now() - 120 * MINUTE),
+        });
         const notBefore = new Date(Date.now() - 10 * MINUTE);
         expect(await f.store.find({ ...actor, id, notBefore })).toBeUndefined();
         expect(await f.store.find({ ...actor, id, notBefore: longAgo() })).toBeDefined();
