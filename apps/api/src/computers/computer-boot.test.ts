@@ -157,10 +157,11 @@ describe("computer boot", () => {
         create: busy
           ? vi.fn().mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }))
           : vi.fn().mockResolvedValue({ fence: 1 }),
-        findUnique: vi.fn().mockResolvedValue({
-          runId: "run-1",
-          expiresAt: new Date(Date.now() + 60_000),
-        }),
+        // The first read is the store finding no lease to reuse; later reads validate the new one.
+        findUnique: vi
+          .fn()
+          .mockResolvedValueOnce(null)
+          .mockResolvedValue({ runId: "run-1", expiresAt: new Date(Date.now() + 60_000) }),
       },
       run: { findUnique: vi.fn().mockResolvedValue({ status: "running" }) },
     };

@@ -175,7 +175,11 @@ export function createDynamoComputerLeaseStore(handle: DynamoHandle): ComputerLe
         computerId: input.computerId,
         botId: input.botId,
         runId: input.runId,
-        fence: existing ? existing.fence + 1 : input.firstFence,
+        fence: existing
+          ? existing.fence + 1
+          : typeof input.firstFence === "function"
+            ? await input.firstFence()
+            : input.firstFence,
         expiresAt: input.expiresAt,
         createdAt: existing?.createdAt ?? input.now,
         updatedAt: input.now,

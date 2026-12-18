@@ -73,13 +73,21 @@ export function createPostgresComputerLeaseStore(prisma: Prisma): ComputerLeaseS
         select: { fence: true },
       });
       if (reused) return reused.fence;
+      // Nothing reusable: either another run's live lease is there, or this is the first lease.
+      const held = await prisma.computerExecutionLease.findUnique({
+        where: { computerId_botId: { computerId: input.computerId, botId: input.botId } },
+        select: { id: true },
+      });
+      if (held) return undefined;
+      const fence =
+        typeof input.firstFence === "function" ? await input.firstFence() : input.firstFence;
       try {
         const created = await prisma.computerExecutionLease.create({
           data: {
             computerId: input.computerId,
             botId: input.botId,
             runId: input.runId,
-            fence: input.firstFence,
+            fence,
             expiresAt: input.expiresAt,
           },
           select: { fence: true },

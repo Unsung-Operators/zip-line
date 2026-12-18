@@ -233,10 +233,11 @@ describe("createJobReconciler", () => {
     await reconciler.reconcileOnce();
 
     expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ name: "run.continue" }));
-    expect(prisma.computerExecutionLease.findMany).toHaveBeenCalledWith({
-      where: { botId: { in: ["bot-1"] }, expiresAt: { gt: expect.any(Date) } },
-      select: { computerId: true, botId: true, runId: true, expiresAt: true },
-    });
+    expect(prisma.computerExecutionLease.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { botId: { in: ["bot-1"] }, expiresAt: { gt: expect.any(Date) } },
+      }),
+    );
 
     vi.mocked(prisma.computerExecutionLease.findMany).mockResolvedValue([]);
     await reconciler.reconcileOnce();

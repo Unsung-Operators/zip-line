@@ -69,10 +69,10 @@ fence never restarts; only `deleteForBots` removes them.
 
 DynamoDB key design (documented at the top of `computer-lease-store.dynamodb.ts`):
 
-| Access | Key |
-| --- | --- |
-| lease | `pk = SYS#ComputerLease#<computerId>`, `sk = Bot#<botId>` |
-| by bot | `gsi1pk = SYS#ComputerLeaseBot#<botId>`, `gsi1sk = <computerId>` |
+| Access | Key                                                                                                               |
+| ------ | ----------------------------------------------------------------------------------------------------------------- |
+| lease  | `pk = SYS#ComputerLease#<computerId>`, `sk = Bot#<botId>`                                                         |
+| by bot | `gsi1pk = SYS#ComputerLeaseBot#<botId>`, `gsi1sk = <computerId>`                                                  |
 | by run | pointer item `pk = SYS#ComputerLeaseRun#<runId>`, `sk = <computerId>#<botId>`, written in the lease's transaction |
 
 `packages/db` still reads leases directly in `groups.ts` and `computers.ts` (`expireComputerExecutionLeases`):

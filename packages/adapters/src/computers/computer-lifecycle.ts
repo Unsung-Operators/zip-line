@@ -1001,13 +1001,6 @@ export async function acquireDedicatedScreenLeaseFence(
       // The current worker ownership check also permits resuming this run's held takeover.
       const now = new Date();
       const expiresAt = new Date(now.getTime() + EXECUTION_LEASE_MS);
-      // Ordered and limited rather than aggregated, so Postgres reads one entry of the index.
-      // Only a computer's first lease uses this; an existing row counts up from its own fence.
-      const latest = await tx.run.findFirst({
-        where: { botId: input.botId },
-        orderBy: { leaseFence: "desc" },
-        select: { leaseFence: true },
-      });
       const fence = await createPostgresComputerLeaseStore(tx).acquire({
         computerId: input.computerId,
         botId: input.botId,
@@ -1015,7 +1008,17 @@ export async function acquireDedicatedScreenLeaseFence(
         now,
         expiresAt,
         reclaimOwnRun: true,
-        firstFence: Math.max(input.runFence, latest?.leaseFence ?? 0) + 1,
+        // Only a computer's first lease needs this; an existing row counts up from its own
+        // fence, and a held one is answered without reading the bot's run history. Ordered and
+        // limited rather than aggregated, so Postgres reads one entry of the index.
+        firstFence: async () => {
+          const latest = await tx.run.findFirst({
+            where: { botId: input.botId },
+            orderBy: { leaseFence: "desc" },
+            select: { leaseFence: true },
+          });
+          return Math.max(input.runFence, latest?.leaseFence ?? 0) + 1;
+        },
       });
       // The row is another run's unexpired lease.
       if (fence === undefined) throw new ComputerBusyError();

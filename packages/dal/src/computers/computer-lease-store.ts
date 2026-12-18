@@ -48,8 +48,12 @@ export type AcquireComputerLease = {
    * own run). Other runs' live leases are never taken.
    */
   readonly reclaimOwnRun: boolean;
-  /** The fence of a bot's first lease on this computer; later leases count up from the last. */
-  readonly firstFence: number;
+  /**
+   * The fence of a bot's first lease on this computer (later leases count up from the last).
+   * Given as a function when working it out costs a read, which is then made only when there
+   * is no lease row yet.
+   */
+  readonly firstFence: number | (() => Promise<number>);
 };
 
 export interface ComputerLeaseStore {
