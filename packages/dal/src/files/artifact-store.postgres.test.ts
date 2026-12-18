@@ -29,21 +29,18 @@ describeArtifactContract(
     const identity = await provision();
     const other = await provision();
     const store = createPostgresArtifactStore(prisma);
-    const as =
-      (spaceId: string) =>
-      <T>(fn: () => Promise<T>) =>
-        runAsTenant({ spaceId, userId: identity.userId }, fn);
-    const scopedTo = (spaceId: string): ArtifactStore => {
-      const inTenant = as(spaceId);
-      return {
-        get: (s, i) => inTenant(() => store.get(s, i)),
-        getMany: (s, ids) => inTenant(() => store.getMany(s, ids)),
-        listForBot: (s, b, f) => inTenant(() => store.listForBot(s, b, f)),
-        listFamily: (s, i, f) => inTenant(() => store.listFamily(s, i, f)),
-        create: (i) => inTenant(() => store.create(i)),
-        remove: (s, i) => inTenant(() => store.remove(s, i)),
-      };
-    };
+    // Row-level security shows a member's private files only to that member, so a call acts as
+    // the member it is about: the viewer when listing, the owner when creating.
+    const as = <T>(spaceId: string, userId: string, fn: () => Promise<T>) =>
+      runAsTenant({ spaceId, userId }, fn);
+    const scopedTo = (spaceId: string): ArtifactStore => ({
+      get: (s, i) => as(spaceId, identity.userId, () => store.get(s, i)),
+      getMany: (s, ids) => as(spaceId, identity.userId, () => store.getMany(s, ids)),
+      listForBot: (s, b, f) => as(spaceId, f.viewerUserId, () => store.listForBot(s, b, f)),
+      listFamily: (s, i, f) => as(spaceId, f.viewerUserId, () => store.listFamily(s, i, f)),
+      create: (i) => as(spaceId, i.memberUserId ?? identity.userId, () => store.create(i)),
+      remove: (s, i) => as(spaceId, identity.userId, () => store.remove(s, i)),
+    });
     return {
       store: scopedTo(identity.spaceId),
       spaceId: identity.spaceId,

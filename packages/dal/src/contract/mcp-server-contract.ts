@@ -7,6 +7,8 @@ type Fixture = {
   store: McpServerStore;
   /** A space and a member in it. Each call returns a different one. */
   newOwner: () => Promise<Owner>;
+  /** A stored secret the owner can attach, when the backend checks the reference. */
+  newSecret?: (owner: Owner) => Promise<string>;
   cleanup?: () => Promise<void>;
 };
 
@@ -128,17 +130,19 @@ export function describeMcpServerContract(
       withFixture(async (f) => {
         const owner = await f.newOwner();
         const created = await f.store.create(remote(owner));
+        // A relational backend needs the secret to exist; others take any id.
+        const secretId = (await f.newSecret?.(owner)) ?? "secret-1";
         const updated = await f.store.update({
           ...owner,
           id: created!.id,
-          changes: { name: "Renamed", enabled: false, secretId: "secret-1", hasArgs: true },
+          changes: { name: "Renamed", enabled: false, secretId, hasArgs: true },
         });
         expect(updated).toMatchObject({
           id: created!.id,
           slug: created!.slug,
           name: "Renamed",
           enabled: false,
-          secretId: "secret-1",
+          secretId,
           hasArgs: true,
           endpoint: created!.endpoint,
           revision: 2,

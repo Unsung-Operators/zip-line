@@ -1,4 +1,10 @@
-import { createDb, provisionMessagingIdentity, runAsSystem, runAsTenant } from "@rakazo/db";
+import {
+  asSystem,
+  createDb,
+  provisionMessagingIdentity,
+  runAsSystem,
+  runAsTenant,
+} from "@rakazo/db";
 import { afterAll } from "vitest";
 import { describeMemoryDocumentContract } from "../contract/memory-document-contract.js";
 import type { MemoryDocumentStore } from "./memory-document-store.js";
@@ -28,14 +34,31 @@ describeMemoryDocumentContract(
       );
     const identity = await provision();
     const other = await provision();
+    // A new account starts with a MEMORY.md; the contract counts only the documents it writes.
+    await runAsSystem("test fixture", () =>
+      asSystem(prisma).memoryDocument.deleteMany({
+        where: { spaceId: { in: [identity.spaceId, other.spaceId] } },
+      }),
+    );
     const store = createPostgresMemoryDocumentStore(prisma);
     const inTenant = <T>(fn: () => Promise<T>) =>
       runAsTenant({ spaceId: identity.spaceId, userId: identity.userId }, fn);
     const scoped: MemoryDocumentStore = {
-      list: (s, f) => inTenant(() => store.list(s, f)),
-      commit: (i) => inTenant(() => store.commit(i)),
-      remove: (i) => inTenant(() => store.remove(i)),
-      listRevisions: (s, d) => inTenant(() => store.listRevisions(s, d)),
+      list: (s, f) =>
+        runAsTenant({ spaceId: identity.spaceId, userId: f?.memberUserId ?? identity.userId }, () =>
+          store.list(s, f),
+        ),
+      // A member's own documents are visible only to that member, so act as them.
+      commit: (i) =>
+        runAsTenant({ spaceId: identity.spaceId, userId: i.memberUserId ?? identity.userId }, () =>
+          store.commit(i),
+        ),
+      remove: (i) =>
+        runAsTenant({ spaceId: identity.spaceId, userId: i.memberUserId ?? identity.userId }, () =>
+          store.remove(i),
+        ),
+      // The reference carries no member, so read a member document's history as the system.
+      listRevisions: (s, d) => runAsSystem("test fixture", () => store.listRevisions(s, d)),
     };
     return {
       store: scoped,
