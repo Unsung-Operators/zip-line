@@ -4,6 +4,7 @@ import type { SubThread } from "@rakazo/db";
 import { cleanSubThreadKey, cleanSubThreadTitle, clipSubThreadTitle } from "@rakazo/db";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { SELF_SORT_KEY, tenantKey } from "../dynamodb/keys.js";
+import { subThreadIndexItem, subThreadIndexKey } from "../search/chat-directory.dynamodb.js";
 import type { SubThreadStore } from "./sub-thread-store.js";
 import { createDynamoThreadHistoryStore } from "./thread-history-store.dynamodb.js";
 
@@ -23,6 +24,9 @@ import { createDynamoThreadHistoryStore } from "./thread-history-store.dynamodb.
  * - a key is unique per parent: a marker item `pk = <parent partition>`, `sk = Key#<key>` written
  *   with `attribute_not_exists` in the creating transaction, so racing events with one key find the
  *   same thread.
+ * - the search's chat index: an open sub-thread also has a `ChatIndex` item (see
+ *   `search/chat-directory.dynamodb.ts`), put in the creating transaction, deleted on close and
+ *   re-put on reopen, so the cross-chat search finds the open sub-threads of readable chats.
  * Reopening only clears `closedAt`; the `thread.meta` reopened event belongs to the event store.
  */
 const LIST_LIMIT = 200;
@@ -154,6 +158,12 @@ export function createDynamoSubThreadStore(handle: DynamoHandle): SubThreadStore
           },
         },
       },
+      {
+        Put: {
+          TableName: handle.table,
+          Item: subThreadIndexItem(input.spaceId, id, input.parentThreadId),
+        },
+      },
       ...(input.key
         ? [
             {
@@ -226,6 +236,14 @@ export function createDynamoSubThreadStore(handle: DynamoHandle): SubThreadStore
                       entity: "SubThreadOpen",
                       threadId: id,
                     },
+                  },
+                },
+            closed
+              ? { Delete: { TableName: handle.table, Key: subThreadIndexKey(spaceId, id) } }
+              : {
+                  Put: {
+                    TableName: handle.table,
+                    Item: subThreadIndexItem(spaceId, id, String(item.parentThreadId)),
                   },
                 },
           ],
