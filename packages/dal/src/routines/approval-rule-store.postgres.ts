@@ -4,7 +4,13 @@ import { runAsSystem, withTransactionRetry } from "@rakazo/db";
 import type { ApprovalRuleOwner, ApprovalRuleStore } from "./approval-rule-store.js";
 import { ApprovalRuleStricterError } from "./approval-rule-store.js";
 
-const select = { id: true, effect: true, matchKind: true, matchValue: true, createdAt: true } as const;
+const select = {
+  id: true,
+  effect: true,
+  matchKind: true,
+  matchValue: true,
+  createdAt: true,
+} as const;
 
 /** Same lock key as before the store existed, so a release still running the old code excludes this one. */
 function lockRule(
@@ -29,8 +35,10 @@ export function createPostgresApprovalRuleStore(prisma: Client): ApprovalRuleSto
     owner.kind === "account"
       ? { userId: owner.userId }
       : { spaceId: owner.spaceId, createdByUserId: owner.userId };
-  const table = (client: Pick<Prisma.TransactionClient, "actionApprovalRule" | "userActionApprovalRule">, owner: ApprovalRuleOwner) =>
-    owner.kind === "account" ? client.userActionApprovalRule : client.actionApprovalRule;
+  const table = (
+    client: Pick<Prisma.TransactionClient, "actionApprovalRule" | "userActionApprovalRule">,
+    owner: ApprovalRuleOwner,
+  ) => (owner.kind === "account" ? client.userActionApprovalRule : client.actionApprovalRule);
 
   return {
     list(owner) {
@@ -74,7 +82,10 @@ export function createPostgresApprovalRuleStore(prisma: Client): ApprovalRuleSto
               matchValue: input.matchValue,
             };
             return owner.kind === "account"
-              ? tx.userActionApprovalRule.create({ data: { userId: owner.userId, ...data }, select })
+              ? tx.userActionApprovalRule.create({
+                  data: { userId: owner.userId, ...data },
+                  select,
+                })
               : tx.actionApprovalRule.create({
                   data: { spaceId: owner.spaceId, createdByUserId: owner.userId, ...data },
                   select,

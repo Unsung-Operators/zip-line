@@ -1,11 +1,13 @@
 import { dalRoutinesApprovalsEnabled } from "../config.js";
-import type { Dal } from "../types.js";
 import { registerStore } from "../registry.js";
+import type { Dal } from "../types.js";
 import { createDynamoApprovalRuleStore } from "./approval-rule-store.dynamodb.js";
-import { APPROVAL_RULE_STORE, type ApprovalRuleStore } from "./approval-rule-store.js";
+import type { ApprovalRuleStore } from "./approval-rule-store.js";
+import { APPROVAL_RULE_STORE } from "./approval-rule-store.js";
 import { createPostgresApprovalRuleStore } from "./approval-rule-store.postgres.js";
 import { createDynamoRoutineStore } from "./routine-store.dynamodb.js";
-import { ROUTINE_STORE, type RoutineStore } from "./routine-store.js";
+import type { RoutineStore } from "./routine-store.js";
+import { ROUTINE_STORE } from "./routine-store.js";
 import { createPostgresRoutineStore } from "./routine-store.postgres.js";
 
 export * from "./approval-rule-store.js";

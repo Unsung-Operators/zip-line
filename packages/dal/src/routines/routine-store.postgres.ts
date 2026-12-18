@@ -58,7 +58,9 @@ export function createPostgresRoutineStore(prisma: Pick<Db, "routine">): Routine
             ...(eventFilters === undefined
               ? {}
               : { eventFilters: eventFilters as Prisma.InputJsonValue }),
-            ...(historyControls == null ? {} : { historyControls: historyControls as Prisma.InputJsonValue }),
+            ...(historyControls == null
+              ? {}
+              : { historyControls: historyControls as Prisma.InputJsonValue }),
             ...(watch == null ? {} : { watch: watch as Prisma.InputJsonValue }),
             ...(watchState == null ? {} : { watchState: watchState as Prisma.InputJsonValue }),
           },

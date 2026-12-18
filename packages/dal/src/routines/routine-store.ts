@@ -96,11 +96,7 @@ export interface RoutineStore {
 export const ROUTINE_STORE = defineStore<RoutineStore>("RoutineStore");
 
 /** The defaults of the `routines` table, shared by every backend. */
-export function routineFromNew(
-  input: NewRoutine,
-  id: string,
-  now: Date,
-): RoutineRecord {
+export function routineFromNew(input: NewRoutine, id: string, now: Date): RoutineRecord {
   return {
     threadId: null,
     crons: [],

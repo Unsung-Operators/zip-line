@@ -34,7 +34,13 @@ export function describeRoutineContract(
 
     it("creates a routine with the table defaults and reads it back", () =>
       withRoutines(async ({ store, spaceId, botId, userId }) => {
-        const created = await store.create({ spaceId, botId, userId, name: "Digest", prompt: "Summarise" });
+        const created = await store.create({
+          spaceId,
+          botId,
+          userId,
+          name: "Digest",
+          prompt: "Summarise",
+        });
         expect(created).toMatchObject({
           spaceId,
           botId,
@@ -128,29 +134,44 @@ export function describeRoutineContract(
       }));
 
     it("lists by Space, bot and member, oldest first", () =>
-      withRoutines(async ({ store, spaceId, botId, userId, otherSpaceId, otherBotId, otherUserId }) => {
-        const a = await store.create({ spaceId, botId, userId, name: "a", prompt: "p" });
-        await pause(5);
-        const b = await store.create({ spaceId, botId, userId, name: "b", prompt: "p", memberUserId: userId });
-        await store.create({
-          spaceId: otherSpaceId,
-          botId: otherBotId,
-          userId: otherUserId,
-          name: "foreign",
-          prompt: "p",
-        });
-        expect((await store.list({ spaceId })).map((r) => r.id)).toEqual([a.id, b.id]);
-        expect((await store.list({ spaceId, botId })).map((r) => r.id)).toEqual([a.id, b.id]);
-        expect(await store.list({ spaceId, botId: "other-bot" })).toEqual([]);
-        expect((await store.list({ spaceId, memberUserId: null })).map((r) => r.id)).toEqual([a.id]);
-        expect((await store.list({ spaceId, memberUserId: userId })).map((r) => r.id)).toEqual([b.id]);
-      }));
+      withRoutines(
+        async ({ store, spaceId, botId, userId, otherSpaceId, otherBotId, otherUserId }) => {
+          const a = await store.create({ spaceId, botId, userId, name: "a", prompt: "p" });
+          await pause(5);
+          const b = await store.create({
+            spaceId,
+            botId,
+            userId,
+            name: "b",
+            prompt: "p",
+            memberUserId: userId,
+          });
+          await store.create({
+            spaceId: otherSpaceId,
+            botId: otherBotId,
+            userId: otherUserId,
+            name: "foreign",
+            prompt: "p",
+          });
+          expect((await store.list({ spaceId })).map((r) => r.id)).toEqual([a.id, b.id]);
+          expect((await store.list({ spaceId, botId })).map((r) => r.id)).toEqual([a.id, b.id]);
+          expect(await store.list({ spaceId, botId: "other-bot" })).toEqual([]);
+          expect((await store.list({ spaceId, memberUserId: null })).map((r) => r.id)).toEqual([
+            a.id,
+          ]);
+          expect((await store.list({ spaceId, memberUserId: userId })).map((r) => r.id)).toEqual([
+            b.id,
+          ]);
+        },
+      ));
 
     it("never reads, changes or deletes another Space's routine", () =>
       withRoutines(async ({ store, spaceId, botId, userId, otherSpaceId }) => {
         const mine = await store.create({ spaceId, botId, userId, name: "mine", prompt: "p" });
         await expect(store.get(otherSpaceId, mine.id)).resolves.toBeUndefined();
-        await expect(store.update(otherSpaceId, mine.id, { name: "hijacked" })).resolves.toBeUndefined();
+        await expect(
+          store.update(otherSpaceId, mine.id, { name: "hijacked" }),
+        ).resolves.toBeUndefined();
         await expect(store.remove(otherSpaceId, mine.id)).resolves.toBeUndefined();
         await expect(
           store.advance(otherSpaceId, mine.id, {
@@ -175,10 +196,22 @@ export function describeRoutineContract(
         const make = (name: string, patch: object) =>
           store.create({ spaceId, botId, userId, name, prompt: "p", ...patch });
         // Far-past times keep other tests' routines (the table is shared) out of the way of order checks.
-        const early = await make("early", { active: true, nextRunAt: at("2001-01-01T00:00:00.000Z") });
-        const late = await make("late", { active: true, nextRunAt: at("2001-01-02T00:00:00.000Z") });
-        const inactive = await make("off", { active: false, nextRunAt: at("2001-01-01T12:00:00.000Z") });
-        const future = await make("future", { active: true, nextRunAt: at("2999-01-01T00:00:00.000Z") });
+        const early = await make("early", {
+          active: true,
+          nextRunAt: at("2001-01-01T00:00:00.000Z"),
+        });
+        const late = await make("late", {
+          active: true,
+          nextRunAt: at("2001-01-02T00:00:00.000Z"),
+        });
+        const inactive = await make("off", {
+          active: false,
+          nextRunAt: at("2001-01-01T12:00:00.000Z"),
+        });
+        const future = await make("future", {
+          active: true,
+          nextRunAt: at("2999-01-01T00:00:00.000Z"),
+        });
         const none = await make("none", { active: true });
         const now = at("2001-06-01T00:00:00.000Z");
         const ids = (await store.listDue(now, 1000)).map((r) => r.id);
@@ -233,7 +266,9 @@ export function describeRoutineContract(
           }),
         ).resolves.toBe(true);
         expect((await store.get(spaceId, created.id))?.nextRunAt).toBeNull();
-        expect((await store.listDue(at("2002-01-01T00:00:00.000Z"), 1000)).map((r) => r.id)).not.toContain(created.id);
+        expect(
+          (await store.listDue(at("2002-01-01T00:00:00.000Z"), 1000)).map((r) => r.id),
+        ).not.toContain(created.id);
       }));
   });
 }

@@ -41,7 +41,11 @@ export function describeApprovalRuleContract(
         const first = await store.save(space, rule("always_allow", "tool", "web_fetch"));
         await pause(5);
         const second = await store.save(space, rule("never", "site", "example.com"));
-        expect(first).toMatchObject({ effect: "always_allow", matchKind: "tool", matchValue: "web_fetch" });
+        expect(first).toMatchObject({
+          effect: "always_allow",
+          matchKind: "tool",
+          matchValue: "web_fetch",
+        });
         expect(first.id).toBeTruthy();
         expect((await store.list(space)).map((r) => r.id)).toEqual([first.id, second.id]);
       }));

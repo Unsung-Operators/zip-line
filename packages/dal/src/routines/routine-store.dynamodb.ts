@@ -61,7 +61,8 @@ function toItem(record: RoutineRecord, v: number): Item {
 }
 
 function toRecord(item: Item): RoutineRecord {
-  const date = (value: unknown) => (value === null || value === undefined ? null : new Date(Number(value)));
+  const date = (value: unknown) =>
+    value === null || value === undefined ? null : new Date(Number(value));
   return {
     id: String(item.id),
     spaceId: String(item.spaceId),
@@ -149,7 +150,10 @@ export function createDynamoRoutineStore(handle: DynamoHandle): RoutineStore {
           new QueryCommand({
             TableName: handle.table,
             KeyConditionExpression: "pk = :pk AND begins_with(sk, :routine)",
-            ExpressionAttributeValues: { ":pk": partition(scope.spaceId), ":routine": `${ROUTINE}#` },
+            ExpressionAttributeValues: {
+              ":pk": partition(scope.spaceId),
+              ":routine": `${ROUTINE}#`,
+            },
             ConsistentRead: true,
             ...(start ? { ExclusiveStartKey: start } : {}),
           }),

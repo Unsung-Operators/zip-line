@@ -2,7 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { approvalRuleTargetKey } from "@rakazo/core";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { systemKey, tenantKey } from "../dynamodb/keys.js";
-import type { ApprovalRuleOwner, ApprovalRuleRecord, ApprovalRuleStore } from "./approval-rule-store.js";
+import type {
+  ApprovalRuleOwner,
+  ApprovalRuleRecord,
+  ApprovalRuleStore,
+} from "./approval-rule-store.js";
 import { ApprovalRuleStricterError } from "./approval-rule-store.js";
 
 /**
@@ -110,7 +114,10 @@ export function createDynamoApprovalRuleStore(handle: DynamoHandle): ApprovalRul
               TableName: handle.table,
               Item: item,
               ...(existing
-                ? { ConditionExpression: "v = :seen", ExpressionAttributeValues: { ":seen": existing.v } }
+                ? {
+                    ConditionExpression: "v = :seen",
+                    ExpressionAttributeValues: { ":seen": existing.v },
+                  }
                 : { ConditionExpression: "attribute_not_exists(pk)" }),
             }),
           );
