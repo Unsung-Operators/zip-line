@@ -2,9 +2,11 @@ import { createApiGatewayPusher } from "./api-gateway-pusher.js";
 import { createDynamoSocketStores } from "./dynamo-stores.js";
 import { createSocketLambda } from "./lambda-handler.js";
 
-async function readSecret(): Promise<string> {
-  if (process.env.REALTIME_WS_SECRET) return process.env.REALTIME_WS_SECRET;
-  const arn = process.env.REALTIME_WS_SECRET_ARN;
+type Env = Record<string, string | undefined>;
+
+async function readSecret(env: Env): Promise<string> {
+  if (env.REALTIME_WS_SECRET) return env.REALTIME_WS_SECRET;
+  const arn = env.REALTIME_WS_SECRET_ARN;
   if (!arn) throw new Error("Set REALTIME_WS_SECRET_ARN (or REALTIME_WS_SECRET).");
   // The Lambda runtime ships this SDK client, so it is neither a dependency nor bundled.
   const sdk = "@aws-sdk/client-secrets-manager";
@@ -21,7 +23,8 @@ async function readSecret(): Promise<string> {
 
 /** Bundled into the socket Lambda by `infra/cdk/scripts/build-socket-lambda.mjs`. */
 export const handler = createSocketLambda(async () => {
-  const table = process.env.DYNAMODB_TABLE;
+  const env: Env = process.env;
+  const table = env.DYNAMODB_TABLE;
   if (!table) throw new Error("The socket Lambda needs DYNAMODB_TABLE.");
   const [{ DynamoDBClient }, { DynamoDBDocumentClient }] = await Promise.all([
     import("@aws-sdk/client-dynamodb"),
@@ -32,7 +35,7 @@ export const handler = createSocketLambda(async () => {
   });
   const stores = await createDynamoSocketStores({ doc, table });
   return {
-    secret: await readSecret(),
+    secret: await readSecret(env),
     ...stores,
     pusherFor: (endpoint) => createApiGatewayPusher({ endpoint }),
   };

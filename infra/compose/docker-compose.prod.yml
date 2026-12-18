@@ -20,6 +20,8 @@ x-app-environment: &app-environment # Runtime
   REALTIME_DRIVER:
   REALTIME_WS_ENDPOINT:
   REALTIME_WS_SECRET:
+  REALTIME_WS_SECRET_ARN:
+  DYNAMODB_TABLE:
   DB_POOL_MAX:
   DATA_DIR: /data
   ENCRYPTION_KEY:
