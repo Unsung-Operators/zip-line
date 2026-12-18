@@ -6,6 +6,7 @@ import {
 } from "@rakazo/adapters";
 import type { ComputerStatus } from "@rakazo/contracts";
 import { ACTIVE_RUN_STATUSES } from "@rakazo/core";
+import { createPostgresComputerLeaseStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import { runsOnComputer } from "@rakazo/db";
 
@@ -21,10 +22,7 @@ export async function resolveComputerWork(
   const { computer } = input;
   if (!computer) return { busyBotName: null, takeoverRequested: false };
   const [lease, waiting] = await Promise.all([
-    prisma.computerExecutionLease.findUnique({
-      where: { computerId_botId: { computerId: computer.id, botId: input.botId } },
-      select: { expiresAt: true, runId: true },
-    }),
+    createPostgresComputerLeaseStore(prisma).get(computer.id, input.botId),
     prisma.run.findFirst({
       where: { botId: input.botId, status: "waiting_takeover", AND: [runsOnComputer(computer)] },
       select: { id: true, userId: true },

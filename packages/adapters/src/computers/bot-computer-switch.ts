@@ -2,12 +2,11 @@ import type { AgentHomeStore, SandboxProvider } from "@rakazo/adapter-kit";
 import { createAdapterContext } from "@rakazo/adapter-kit";
 import type { Actor, Bot, ComputerMode } from "@rakazo/contracts";
 import { ACTIVE_RUN_STATUSES, ClientError, computerUsingRuns, stoppedComputer } from "@rakazo/core";
-import { createPostgresComputerRunStore } from "@rakazo/dal";
+import { createPostgresComputerLeaseStore, createPostgresComputerRunStore } from "@rakazo/dal";
 import type { createRepos, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   assertCanChangeBot,
   assertCanChangeLockedBot,
-  expireComputerExecutionLeases,
   hasActiveComputerControl,
   IsolationError,
   isRecordNotFound,
@@ -67,9 +66,9 @@ export async function switchBotComputer(
       if (bot.computer.state === "running") {
         await checkpointAndStopComputer(deps, bot.computer, ref, context);
       }
-      await expireComputerExecutionLeases(deps.prisma, {
+      await createPostgresComputerLeaseStore(deps.prisma).expire({
         computerId: bot.computer.id,
-        botId: bot.id,
+        botIds: [bot.id],
       });
       await deps.prisma.computer.update({
         where: { id: bot.computer.id },

@@ -1,3 +1,4 @@
+import { createPostgresComputerLeaseStore } from "@rakazo/dal";
 import type { Prisma } from "@rakazo/db";
 import { appendEventInTransaction } from "@rakazo/db";
 
@@ -98,12 +99,9 @@ export async function findPendingRoutineTick(
     });
     const candidates = page.filter(({ task }) => task.prompt === config.prompt);
     const leases = candidates.length
-      ? await tx.computerExecutionLease.findMany({
-          where: {
-            runId: { in: candidates.map((candidate) => candidate.id) },
-            expiresAt: { gt: new Date() },
-          },
-          select: { runId: true },
+      ? await createPostgresComputerLeaseStore(tx).list({
+          runIds: candidates.map((candidate) => candidate.id),
+          liveAt: new Date(),
         })
       : [];
     const held = new Set(leases.map(({ runId }) => runId));

@@ -1,4 +1,7 @@
 import { registerStore } from "../registry.js";
+import { createDynamoComputerLeaseStore } from "./computer-lease-store.dynamodb.js";
+import { COMPUTER_LEASE_STORE } from "./computer-lease-store.js";
+import { createPostgresComputerLeaseStore } from "./computer-lease-store.postgres.js";
 import { createDynamoComputerRunStore } from "./computer-run-store.dynamodb.js";
 import { COMPUTER_RUN_STORE } from "./computer-run-store.js";
 import { createPostgresComputerRunStore } from "./computer-run-store.postgres.js";
@@ -7,6 +10,9 @@ import { COMPUTER_STORE } from "./computer-store.js";
 import { createPostgresComputerStore } from "./computer-store.postgres.js";
 import { computerRunStateSource } from "./computer-store-state-source.js";
 
+export { createDynamoComputerLeaseStore } from "./computer-lease-store.dynamodb.js";
+export * from "./computer-lease-store.js";
+export { createPostgresComputerLeaseStore } from "./computer-lease-store.postgres.js";
 export type { ComputerRunStateSource } from "./computer-run-store.dynamodb.js";
 export { createDynamoComputerRunStore } from "./computer-run-store.dynamodb.js";
 export * from "./computer-run-store.js";
@@ -37,5 +43,16 @@ registerStore(COMPUTER_RUN_STORE, {
       dynamodb,
       computerRunStateSource(createDynamoComputerStore(dynamodb)),
     );
+  },
+});
+
+registerStore(COMPUTER_LEASE_STORE, {
+  postgres: ({ postgres }) => {
+    if (!postgres) throw new Error("ComputerLeaseStore on postgres needs the database client.");
+    return createPostgresComputerLeaseStore(postgres);
+  },
+  dynamodb: ({ dynamodb }) => {
+    if (!dynamodb) throw new Error("ComputerLeaseStore on dynamodb needs the DynamoDB handle.");
+    return createDynamoComputerLeaseStore(dynamodb);
   },
 });

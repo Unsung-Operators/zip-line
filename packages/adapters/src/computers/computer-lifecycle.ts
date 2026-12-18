@@ -32,13 +32,11 @@ import {
   WakeLatch,
 } from "@rakazo/core";
 import { parseScreenLeaseId, screenLeaseId } from "@rakazo/core/node/screen-lease";
-import { createPostgresComputerRunStore } from "@rakazo/dal";
+import { createPostgresComputerLeaseStore, createPostgresComputerRunStore } from "@rakazo/dal";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   computerLeaseTopic,
   computerServesBot,
-  expireComputerExecutionLeases,
-  isUniqueViolation,
   parseComputerMode,
   planComputerStart,
   runsOnComputer,
@@ -142,11 +140,12 @@ export async function hasForeignExecutionLease(
   computerId: string,
   botId: string,
 ): Promise<boolean> {
-  const live = await prisma.computerExecutionLease.findFirst({
-    where: { computerId, botId: { not: botId }, expiresAt: { gt: new Date() } },
-    select: { id: true },
+  const live = await createPostgresComputerLeaseStore(prisma).list({
+    computerId,
+    exceptBotId: botId,
+    liveAt: new Date(),
   });
-  return live !== null;
+  return live.length > 0;
 }
 
 export function computerReplacementRuns(): Prisma.RunWhereInput {
@@ -1002,58 +1001,30 @@ export async function acquireDedicatedScreenLeaseFence(
       // The current worker ownership check also permits resuming this run's held takeover.
       const now = new Date();
       const expiresAt = new Date(now.getTime() + EXECUTION_LEASE_MS);
-      const [existing] = await tx.computerExecutionLease.updateManyAndReturn({
-        where: {
-          computerId: input.computerId,
-          botId: input.botId,
-          OR: [{ expiresAt: { lte: now } }, { runId: input.runId }],
-        },
-        data: { runId: input.runId, expiresAt, fence: { increment: 1 } },
-        select: { fence: true },
-      });
-      if (existing) {
-        return {
-          computerId: input.computerId,
-          botId: input.botId,
-          runId: input.runId,
-          fence: existing.fence,
-        };
-      }
-
-      // The row is another run's unexpired lease; only a computer's first lease needs the fence.
-      const held = await tx.computerExecutionLease.findUnique({
-        where: { computerId_botId: { computerId: input.computerId, botId: input.botId } },
-        select: { id: true },
-      });
-      if (held) throw new ComputerBusyError();
       // Ordered and limited rather than aggregated, so Postgres reads one entry of the index.
+      // Only a computer's first lease uses this; an existing row counts up from its own fence.
       const latest = await tx.run.findFirst({
         where: { botId: input.botId },
         orderBy: { leaseFence: "desc" },
         select: { leaseFence: true },
       });
-      const fence = Math.max(input.runFence, latest?.leaseFence ?? 0) + 1;
-      try {
-        const created = await tx.computerExecutionLease.create({
-          data: {
-            computerId: input.computerId,
-            botId: input.botId,
-            runId: input.runId,
-            fence,
-            expiresAt,
-          },
-          select: { fence: true },
-        });
-        return {
-          computerId: input.computerId,
-          botId: input.botId,
-          runId: input.runId,
-          fence: created.fence,
-        };
-      } catch (error) {
-        if (isUniqueViolation(error)) throw new ComputerBusyError();
-        throw error;
-      }
+      const fence = await createPostgresComputerLeaseStore(tx).acquire({
+        computerId: input.computerId,
+        botId: input.botId,
+        runId: input.runId,
+        now,
+        expiresAt,
+        reclaimOwnRun: true,
+        firstFence: Math.max(input.runFence, latest?.leaseFence ?? 0) + 1,
+      });
+      // The row is another run's unexpired lease.
+      if (fence === undefined) throw new ComputerBusyError();
+      return {
+        computerId: input.computerId,
+        botId: input.botId,
+        runId: input.runId,
+        fence,
+      };
     }),
   );
 }
@@ -1148,56 +1119,21 @@ export async function acquireComputerExecutionLease(
       }
       const now = new Date();
       const expiresAt = new Date(now.getTime() + EXECUTION_LEASE_MS);
-      const [reclaimed] = await tx.computerExecutionLease.updateManyAndReturn({
-        where: {
-          computerId: input.computerId,
-          botId: input.botId,
-          OR: [{ expiresAt: { lt: now } }, ...(ownsRun ? [{ runId: input.runId }] : [])],
-        },
-        data: {
-          runId: input.runId,
-          expiresAt,
-          fence: { increment: 1 },
-        },
-        select: { fence: true },
+      const fence = await createPostgresComputerLeaseStore(tx).acquire({
+        computerId: input.computerId,
+        botId: input.botId,
+        runId: input.runId,
+        now,
+        expiresAt,
+        reclaimOwnRun: ownsRun,
+        firstFence: 1,
       });
-      if (reclaimed) {
-        return validateAcquiredComputerLease(
-          tx,
-          {
-            computerId: input.computerId,
-            botId: input.botId,
-            runId: input.runId,
-            fence: reclaimed.fence,
-          },
-          ownsRun,
-        );
-      }
-      try {
-        const created = await tx.computerExecutionLease.create({
-          data: {
-            computerId: input.computerId,
-            botId: input.botId,
-            runId: input.runId,
-            fence: 1,
-            expiresAt,
-          },
-          select: { fence: true },
-        });
-        return validateAcquiredComputerLease(
-          tx,
-          {
-            computerId: input.computerId,
-            botId: input.botId,
-            runId: input.runId,
-            fence: created.fence,
-          },
-          ownsRun,
-        );
-      } catch (error) {
-        if (isUniqueViolation(error)) throw new ComputerBusyError();
-        throw error;
-      }
+      if (fence === undefined) throw new ComputerBusyError();
+      return validateAcquiredComputerLease(
+        tx,
+        { computerId: input.computerId, botId: input.botId, runId: input.runId, fence },
+        ownsRun,
+      );
     }),
   );
 }
@@ -1329,17 +1265,11 @@ export async function renewComputerExecutionLease(
 ): Promise<boolean> {
   if (!lease) return true;
   const now = new Date();
-  const renewed = await prisma.computerExecutionLease.updateMany({
-    where: {
-      computerId: lease.computerId,
-      botId: lease.botId,
-      runId: lease.runId,
-      fence: lease.fence,
-      expiresAt: { gt: now },
-    },
-    data: { expiresAt: new Date(now.getTime() + EXECUTION_LEASE_MS) },
-  });
-  return renewed.count === 1;
+  return createPostgresComputerLeaseStore(prisma).extend(
+    lease,
+    now,
+    new Date(now.getTime() + EXECUTION_LEASE_MS),
+  );
 }
 
 export async function holdComputerExecutionLeaseForTakeover(
@@ -1348,17 +1278,11 @@ export async function holdComputerExecutionLeaseForTakeover(
 ): Promise<boolean> {
   if (!lease) return true;
   const now = new Date();
-  const held = await prisma.computerExecutionLease.updateMany({
-    where: {
-      computerId: lease.computerId,
-      botId: lease.botId,
-      runId: lease.runId,
-      fence: lease.fence,
-      expiresAt: { gt: now },
-    },
-    data: { expiresAt: new Date(now.getTime() + 24 * 60 * 60_000) },
-  });
-  return held.count === 1;
+  return createPostgresComputerLeaseStore(prisma).extend(
+    lease,
+    now,
+    new Date(now.getTime() + 24 * 60 * 60_000),
+  );
 }
 
 export async function releaseComputerExecutionLease(
@@ -1369,10 +1293,10 @@ export async function releaseComputerExecutionLease(
   // Keep the row as an expired tombstone so the next run for this bot increments
   // its fence. Deleting it resets the fence to 1, which lets a still-open screen
   // session from the previous run reject the new run as stale.
-  await expireComputerExecutionLeases(prisma, {
+  await createPostgresComputerLeaseStore(prisma).expire({
     computerId: lease.computerId,
-    botId: lease.botId,
-    runId: lease.runId,
+    botIds: [lease.botId],
+    runIds: [lease.runId],
     fence: lease.fence,
   });
 }
@@ -1528,10 +1452,12 @@ export async function replaceComputer(
   // the computer, so only a live lease means one is still using it.
   const inUse =
     existing.maintenanceId === context.operationId
-      ? await deps.prisma.computerExecutionLease.findFirst({
-          where: { computerId, expiresAt: { gt: new Date() } },
-          select: { id: true },
-        })
+      ? (
+          await createPostgresComputerLeaseStore(deps.prisma).list({
+            computerId,
+            liveAt: new Date(),
+          })
+        )[0]
       : await deps.prisma.run.findFirst({
           where: {
             ...computerReplacementRuns(),
