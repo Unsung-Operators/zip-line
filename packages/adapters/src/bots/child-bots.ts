@@ -21,6 +21,7 @@ import {
   retry,
   stoppedComputer,
 } from "@rakazo/core";
+import { createPostgresComputerLeaseStore } from "@rakazo/dal";
 import type { Computer, Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   assertCanChangeBot,
@@ -32,7 +33,6 @@ import {
   createThreadMessageInTransaction,
   deletePageShareSecrets,
   draftRecordingsOfLeaseInTransaction,
-  expireComputerExecutionLeases,
   legacyTeamHomeKey,
   pageImageStorageKeys,
   recordComputerRunEnd,
@@ -374,9 +374,9 @@ export async function archiveBot(
       });
     });
     // The asking run keeps its computer lease until it ends, so its heartbeat does not abort it.
-    await expireComputerExecutionLeases(tx, {
-      botId: bot.id,
-      ...(options?.keepRunId ? { runId: { not: options.keepRunId } } : {}),
+    await createPostgresComputerLeaseStore(tx).expire({
+      botIds: [bot.id],
+      ...(options?.keepRunId ? { exceptRunId: options.keepRunId } : {}),
     });
     // Archiving ends a person's control of the bot's screen, and the recording made under it.
     const held = await tx.computer.findMany({
@@ -535,7 +535,7 @@ export async function destroyBot(
               select: { thread: { select: { id: true, historyCompactionGeneration: true } } },
             })
           : [];
-      await tx.computerExecutionLease.deleteMany({ where: { botId: bot.id } });
+      await createPostgresComputerLeaseStore(tx).deleteForBots([bot.id]);
       await tx.computer.updateMany({
         where: {
           ...(dedicated ? { id: { not: dedicated.id } } : {}),
@@ -786,7 +786,7 @@ async function detachBotFromGroups(tx: Prisma.TransactionClient, botId: string) 
   const cancelledRuns = await cancelRunsInTransaction(tx, activeRuns, new Date());
   if (cancelledRuns.length) {
     const runIds = cancelledRuns.map((run) => run.id);
-    await expireComputerExecutionLeases(tx, { runId: { in: runIds } });
+    await createPostgresComputerLeaseStore(tx).expire({ runIds });
   }
   if (affectedGroups.length) {
     await tx.chatGroupMember.deleteMany({ where: { botId } });

@@ -1,6 +1,7 @@
 import type { AgentContextStrategy } from "@rakazo/adapter-kit";
 import type { RunStatus } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, isTerminal } from "@rakazo/core";
+import { createPostgresComputerLeaseStore } from "@rakazo/dal";
 import {
   accountDeactivated,
   appendEventInTransaction,
@@ -229,15 +230,15 @@ async function startClaimedAttempt(
   } catch (error) {
     if (!(error instanceof ComputerBusyError)) throw error;
     // Maintenance or suspension sends no release, so only a held lease waits for one.
-    const heldByAnotherRun = await deps.prisma.computerExecutionLease.findFirst({
-      where: {
-        computerId: leaseTarget.computerId ?? undefined,
-        botId: run.botId,
-        runId: { not: runId },
-        expiresAt: { gt: new Date() },
-      },
-      select: { id: true },
-    });
+    const heldByAnotherRun = (
+      await createPostgresComputerLeaseStore(deps.prisma).list({
+        // A lease target without a computer matches leases on any computer of the bot.
+        ...(leaseTarget.computerId ? { computerId: leaseTarget.computerId } : {}),
+        botIds: [run.botId],
+        exceptRunId: runId,
+        liveAt: new Date(),
+      })
+    )[0];
     await requeueComputerRun(
       deps,
       runId,

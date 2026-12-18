@@ -1,4 +1,5 @@
 import { BACKGROUND_HELPER_TRIGGER, isTerminal } from "@rakazo/core";
+import { createPostgresComputerLeaseStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import { expireComputerExecutionLeases, isPrivateBot, memberComputerScopeKey } from "@rakazo/db";
 import { EXECUTION_LEASE_MS } from "../../computers/computer-lifecycle.js";
@@ -28,9 +29,9 @@ export async function findRunRecoveryBlockers(
   now: Date,
 ): Promise<Map<string, string>> {
   const leases = runs.length
-    ? await prisma.computerExecutionLease.findMany({
-        where: { botId: { in: runs.map((run) => run.botId) }, expiresAt: { gt: now } },
-        select: { computerId: true, botId: true, runId: true, expiresAt: true },
+    ? await createPostgresComputerLeaseStore(prisma).list({
+        botIds: runs.map((run) => run.botId),
+        liveAt: now,
       })
     : [];
   const memberKeys = runs.flatMap((run) => memberComputerKey(run) ?? []);

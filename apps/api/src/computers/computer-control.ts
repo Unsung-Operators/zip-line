@@ -27,6 +27,7 @@ import {
 import type { Actor, ComputerStatus } from "@rakazo/contracts";
 import { COMPUTER_CONTROL_ALREADY_HELD } from "@rakazo/contracts";
 import { ACTIVE_RUN_STATUSES, ClientError, RELEASED_CONTROL, stoppedComputer } from "@rakazo/core";
+import { createPostgresComputerLeaseStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import {
   createRepos,
@@ -81,10 +82,7 @@ async function liveBotLeaseHolder(
   prisma: PrismaClient,
   input: { computerId: string; botId: string },
 ): Promise<{ lease: ComputerExecutionLease; status: string } | null> {
-  const lease = await prisma.computerExecutionLease.findUnique({
-    where: { computerId_botId: { computerId: input.computerId, botId: input.botId } },
-    select: { runId: true, fence: true, expiresAt: true },
-  });
+  const lease = await createPostgresComputerLeaseStore(prisma).get(input.computerId, input.botId);
   if (!lease || lease.expiresAt.getTime() <= Date.now()) return null;
   const run = await prisma.run.findUnique({ where: { id: lease.runId }, select: { status: true } });
   if (!run) return null;
@@ -425,10 +423,7 @@ export async function computerScreenContext(
   operationId: string,
 ): Promise<AdapterContext> {
   const context = computerContext(actor, botId, operationId);
-  const lease = await prisma.computerExecutionLease.findUnique({
-    where: { computerId_botId: { computerId, botId } },
-    select: { runId: true, fence: true, expiresAt: true },
-  });
+  const lease = await createPostgresComputerLeaseStore(prisma).get(computerId, botId);
   if (!lease || lease.expiresAt.getTime() <= Date.now()) return context;
   return { ...context, screenLeaseId: screenLeaseIdForRun(lease, lease.runId) };
 }

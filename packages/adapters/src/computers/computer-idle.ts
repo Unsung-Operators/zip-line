@@ -19,6 +19,7 @@ import {
 } from "@rakazo/adapter-kit";
 import { COMPUTER_ALLOWANCE_USED_ERROR } from "@rakazo/contracts";
 import { RELEASED_CONTROL, stoppedComputer, withAbort } from "@rakazo/core";
+import { createPostgresComputerLeaseStore } from "@rakazo/dal";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   createGroupRepos,
@@ -1114,10 +1115,7 @@ async function findComputerHoldingRun(
 }
 
 function liveComputerExecutionLeases(prisma: PrismaClient, computerId: string, now: Date) {
-  return prisma.computerExecutionLease.findMany({
-    where: { computerId, expiresAt: { gt: now } },
-    select: { runId: true, fence: true },
-  });
+  return createPostgresComputerLeaseStore(prisma).list({ computerId, liveAt: now });
 }
 
 /**

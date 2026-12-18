@@ -90,7 +90,7 @@ async function fixture(provider: "fake" | "desktop" = "fake") {
   };
   const prisma = {
     computer,
-    computerExecutionLease: { findFirst: vi.fn().mockResolvedValue(null) },
+    computerExecutionLease: { findMany: vi.fn().mockResolvedValue([]) },
     run: { findFirst: vi.fn().mockResolvedValue(null) },
     $queryRaw: vi.fn(async () => []),
     space: { findUnique: vi.fn(async () => null) },

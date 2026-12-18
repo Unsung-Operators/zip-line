@@ -2848,8 +2848,8 @@ describe("computer execution leases", () => {
     expect(prisma.updateMany).toHaveBeenLastCalledWith({
       where: {
         computerId: "computer-1",
-        botId: "bot-1",
-        runId: "run-1",
+        botId: { in: ["bot-1"] },
+        runId: { in: ["run-1"] },
         fence: 1,
       },
       data: { expiresAt: new Date(0) },
@@ -2876,7 +2876,12 @@ describe("computer execution leases", () => {
       computer: {
         findUniqueOrThrow: vi.fn().mockResolvedValue({ scope: "team", state: "running" }),
       },
-      computerExecutionLease: { create, updateMany, updateManyAndReturn },
+      computerExecutionLease: {
+        create,
+        updateMany,
+        updateManyAndReturn,
+        findUnique: vi.fn().mockResolvedValue(null),
+      },
     };
     const prisma = {
       ...client,
@@ -3150,7 +3155,7 @@ describe("computer execution leases", () => {
     expect(prisma.updateManyAndReturn).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          OR: [{ expiresAt: { lt: expect.any(Date) } }, { runId: "run-1" }],
+          OR: [{ expiresAt: { lte: expect.any(Date) } }, { runId: "run-1" }],
         }),
       }),
     );
@@ -3413,6 +3418,7 @@ function leasePrisma(options: {
   reclaim?: boolean;
   fence?: number;
   uniqueConflict?: boolean;
+  held?: boolean;
 }) {
   const updateMany = vi.fn().mockResolvedValue({ count: 1 });
   const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
@@ -3434,7 +3440,13 @@ function leasePrisma(options: {
     $queryRaw: queryRaw,
     run: { update: vi.fn().mockResolvedValue({}) },
     computer: { findUniqueOrThrow, findFirst: vi.fn().mockResolvedValue({ id: "computer-1" }) },
-    computerExecutionLease: { updateManyAndReturn, create, updateMany, deleteMany },
+    computerExecutionLease: {
+      updateManyAndReturn,
+      create,
+      updateMany,
+      deleteMany,
+      findUnique: vi.fn().mockResolvedValue(options.held ? { id: "lease-1" } : null),
+    },
   };
   return {
     client: {
@@ -3594,7 +3606,7 @@ describe("computer replacement", () => {
         }),
         updateMany,
       },
-      computerExecutionLease: { findFirst: vi.fn().mockResolvedValue(null) },
+      computerExecutionLease: { findMany: vi.fn().mockResolvedValue([]) },
       run: { findFirst: vi.fn().mockResolvedValue(null) },
     });
 
@@ -3639,7 +3651,7 @@ describe("computer replacement", () => {
         }),
         updateMany,
       },
-      computerExecutionLease: { findFirst: vi.fn().mockResolvedValue(null) },
+      computerExecutionLease: { findMany: vi.fn().mockResolvedValue([]) },
       run: { findFirst: vi.fn().mockResolvedValue(null) },
     } as unknown as PrismaClient;
 
@@ -3681,7 +3693,7 @@ describe("computer replacement", () => {
         }),
         updateMany,
       },
-      computerExecutionLease: { findFirst: vi.fn().mockResolvedValue(null) },
+      computerExecutionLease: { findMany: vi.fn().mockResolvedValue([]) },
       run: { findFirst: vi.fn().mockResolvedValue(null) },
     });
     const now = vi.spyOn(Date, "now").mockReturnValue(nowMs);
@@ -3723,7 +3735,7 @@ describe("computer replacement", () => {
         }),
         updateMany,
       },
-      computerExecutionLease: { findFirst: vi.fn().mockResolvedValue(null) },
+      computerExecutionLease: { findMany: vi.fn().mockResolvedValue([]) },
       run: { findFirst: vi.fn().mockResolvedValue({ id: "live-run" }) },
     });
 
@@ -3765,7 +3777,7 @@ describe("computer replacement", () => {
         }),
         updateMany,
       },
-      computerExecutionLease: { findFirst: vi.fn().mockResolvedValue(null) },
+      computerExecutionLease: { findMany: vi.fn().mockResolvedValue([]) },
       run: { findFirst: vi.fn().mockResolvedValue(null) },
     } as unknown as PrismaClient;
 
@@ -3805,7 +3817,7 @@ describe("computer replacement", () => {
         updateMany,
       },
       computerExecutionLease: {
-        findFirst: vi.fn().mockResolvedValue({ id: "lease-other-bot" }),
+        findMany: vi.fn().mockResolvedValue([{ botId: "bot-other", runId: "run-other" }]),
       },
       run: { findFirst: vi.fn().mockResolvedValue(null) },
     });
@@ -3846,7 +3858,7 @@ describe("computer replacement", () => {
         }),
         updateMany,
       },
-      computerExecutionLease: { findFirst: vi.fn().mockResolvedValue(null) },
+      computerExecutionLease: { findMany: vi.fn().mockResolvedValue([]) },
       run: { findFirst: vi.fn().mockResolvedValue(null) },
     });
     const now = vi.spyOn(Date, "now").mockReturnValue(nowMs);
@@ -3890,7 +3902,7 @@ describe("computer replacement", () => {
         }),
         updateMany,
       },
-      computerExecutionLease: { findFirst: vi.fn().mockResolvedValue(null) },
+      computerExecutionLease: { findMany: vi.fn().mockResolvedValue([]) },
       run: { findFirst: vi.fn().mockResolvedValue({ id: "live-run" }) },
     });
 

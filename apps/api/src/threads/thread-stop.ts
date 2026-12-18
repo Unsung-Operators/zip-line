@@ -7,6 +7,7 @@ import {
 } from "@rakazo/adapters";
 import type { Actor, MessageBlock } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, parseMessagingCommand, runStatusSources } from "@rakazo/core";
+import { createPostgresComputerLeaseStore } from "@rakazo/dal";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
@@ -125,10 +126,7 @@ export function cancelThreadRuns(
     // visible, a worker can release its lease immediately; a later lookup would
     // then miss the sandbox work this request must stop.
     const leases = ids.length
-      ? await tx.computerExecutionLease.findMany({
-          where: { runId: { in: ids } },
-          select: { computerId: true, botId: true, runId: true, fence: true },
-        })
+      ? await createPostgresComputerLeaseStore(tx).list({ runIds: ids })
       : [];
     const computers = leases.length
       ? await tx.computer.findMany({

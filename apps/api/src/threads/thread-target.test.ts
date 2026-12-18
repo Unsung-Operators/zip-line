@@ -4827,10 +4827,9 @@ describe("stopThreadRuns", () => {
       target,
     );
 
-    expect(transaction.computerExecutionLease.findMany).toHaveBeenCalledWith({
-      where: { runId: { in: ["run-a", "run-b"] } },
-      select: { computerId: true, botId: true, runId: true, fence: true },
-    });
+    expect(transaction.computerExecutionLease.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { runId: { in: ["run-a", "run-b"] } } }),
+    );
     expect(execute).toHaveBeenCalledTimes(2);
     expect(execute).toHaveBeenCalledWith(
       expect.objectContaining({ providerRef: "computer-team" }),
