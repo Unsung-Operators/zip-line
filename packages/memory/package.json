@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@rakazo/adapter-kit": "workspace:*",
+    "@rakazo/dal": "workspace:*",
     "@rakazo/db": "workspace:*"
   },
   "devDependencies": {

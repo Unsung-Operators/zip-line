@@ -341,7 +341,10 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     recordSignInEnded(analytics, ended),
   );
   const artifacts = createArtifactStore(env.dataDir, prisma);
-  const memory = new MarkdownMemoryStore(prisma);
+  const dalModule = await import("@rakazo/dal");
+  const dal = await dalModule.createDalFromEnv({ db: prisma });
+  // Memory documents live on the configured backend; Postgres runs today's queries unchanged.
+  const memory = new MarkdownMemoryStore(prisma, dal.store(dalModule.MEMORY_DOCUMENT_STORE));
   const { messaging, installations: messagingInstallations } = messagingOverride
     ? { messaging: messagingOverride, installations: undefined }
     : configuredMessaging({
@@ -717,7 +720,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     paymentWallet,
     codexCatalog,
     prisma,
-    dal: await import("@rakazo/dal").then((dal) => dal.createDalFromEnv({ db: prisma })),
+    dal,
     notifications,
     pushTokens,
     workActivities,
