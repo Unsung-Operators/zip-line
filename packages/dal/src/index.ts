@@ -31,6 +31,7 @@ export * from "./tasks/index.js";
 export * from "./threads/index.js";
 export * from "./types.js";
 export * from "./usage/index.js";
+export * from "./webhooks/index.js";
 
 /**
  * Builds the DAL for the backend `DB_BACKEND` selects. Postgres (default) needs the app's `Db`;
