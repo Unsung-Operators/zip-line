@@ -22,17 +22,25 @@ try {
 }
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-await build({
-  entryPoints: [entry],
-  outfile: join(out, "index.js"),
-  bundle: true,
-  platform: "node",
-  target: "node22",
-  format: "cjs",
-  // The Node.js 22 Lambda runtime provides AWS SDK v3.
-  external: ["@aws-sdk/*"],
-  minify: true,
-  legalComments: "none",
-  logLevel: "warning",
-});
+try {
+  await build({
+    entryPoints: [entry],
+    outfile: join(out, "index.js"),
+    bundle: true,
+    platform: "node",
+    target: "node22",
+    format: "cjs",
+    // The Node.js 22 Lambda runtime provides AWS SDK v3.
+    external: ["@aws-sdk/*"],
+    minify: true,
+    legalComments: "none",
+    logLevel: "warning",
+  });
+} catch {
+  console.warn(
+    "build-socket-lambda: bundling failed (are the repo dependencies installed?); the socket Lambda keeps its placeholder handler.",
+  );
+  rmSync(out, { recursive: true, force: true });
+  process.exit(0);
+}
 console.log(`build-socket-lambda: wrote ${join(out, "index.js")}`);

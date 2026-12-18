@@ -1020,6 +1020,9 @@ importers:
       '@aws-sdk/client-apigatewaymanagementapi':
         specifier: 3.1164.0
         version: 3.1164.0
+      '@aws-sdk/client-dynamodb':
+        specifier: 3.1164.0
+        version: 3.1164.0
       '@aws-sdk/client-kms':
         specifier: 3.1164.0
         version: 3.1164.0
@@ -1028,7 +1031,7 @@ importers:
         version: 3.1164.0
       '@aws-sdk/lib-dynamodb':
         specifier: 3.1164.0
-        version: 3.1164.0(@aws-sdk/client-dynamodb@3.1192.0)
+        version: 3.1164.0(@aws-sdk/client-dynamodb@3.1164.0)
       '@azure/identity':
         specifier: 4.14.1
         version: 4.14.1(supports-color@8.1.1)
@@ -2063,10 +2066,6 @@ packages:
     resolution: {integrity: sha512-jrX0BtmtyRelTW/yAGgFpXvDj8BioL80njIGVfOsMsCrSKi+Ai0QZ45AqWgA0h1r7uzqfpWFhNUQZO77sOoyzg==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-dynamodb@3.1192.0':
-    resolution: {integrity: sha512-qcyOuWHULl/t1u0ekLQWNYQBGnx/Fe2na7/wyrI6BlXV9RWF8690CF5SQTbUtj18gPoiJrmCsOQhEAMBjywOFQ==}
-    engines: {node: '>=20.0.0'}
-
   '@aws-sdk/client-kms@3.1164.0':
     resolution: {integrity: sha512-NNkfK3LPd9KeL5leHFq7pGCt1x2wziz9iGs8fSy5eA/jsgFFHADJJitRoLChtOwZFx7hpjxZNTqtn4YO9LIFyQ==}
     engines: {node: '>=20.0.0'}
@@ -2167,10 +2166,6 @@ packages:
     resolution: {integrity: sha512-Y2SEOibYCSgwteLE6vAZFF/wQR0RU3xRoeQcY7i5oA2A2NzK4h0V00t3v88nlO1R/SERvoCDLwhwfSNrKOemDQ==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/dynamodb-codec@3.973.65':
-    resolution: {integrity: sha512-AXiHbji1NbcZEhc6hoYB3bK8CJDfvpcwku8REHsDuAX5PM+tctnLf8XDeUV7+MCaIidw/cm8mBQRWgmXydYjfg==}
-    engines: {node: '>=20.0.0'}
-
   '@aws-sdk/dynamodb-codec@3.973.66':
     resolution: {integrity: sha512-FdMLACICKqpN7xJWsIPlhyRuueAYw4YSKOsy0akM4MunB+I47zZJycxuUJMEPZlJV51Q3dx7lEOBxWscWjBw6Q==}
     engines: {node: '>=20.0.0'}
@@ -2194,10 +2189,6 @@ packages:
     engines: {node: '>=20.0.0'}
     peerDependencies:
       '@aws-sdk/client-s3': ^3.1164.0
-
-  '@aws-sdk/middleware-endpoint-discovery@3.972.41':
-    resolution: {integrity: sha512-gAeM7sL4ugwLvZ57WDrZZLY7abW9aNZ8eUt7s0xusObIS+qc+FbpyFFeWa5g0LjtEd/9LPsJ1S04/TVMI3gqBg==}
-    engines: {node: '>=20.0.0'}
 
   '@aws-sdk/middleware-endpoint-discovery@3.972.42':
     resolution: {integrity: sha512-BuHaDADKIkV7jhm3DbqG0G7DQFbPM9OaYXBOl8d3hQ8edA/R7TZpdvRA7fvlPx9LLpBF95+NAnig+wK1AKGBig==}
@@ -14666,19 +14657,6 @@ snapshots:
 
   '@aws-sdk/client-dynamodb@3.1164.0':
     dependencies:
-      '@aws-sdk/core': 3.980.1
-      '@aws-sdk/credential-provider-node': 3.972.94
-      '@aws-sdk/dynamodb-codec': 3.973.65
-      '@aws-sdk/middleware-endpoint-discovery': 3.972.41
-      '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
-      '@smithy/fetch-http-handler': 5.8.0
-      '@smithy/node-http-handler': 4.14.1
-      '@smithy/types': 4.21.0
-      tslib: 2.8.1
-
-  '@aws-sdk/client-dynamodb@3.1192.0':
-    dependencies:
       '@aws-sdk/core': 3.982.1
       '@aws-sdk/credential-provider-node': 3.973.1
       '@aws-sdk/dynamodb-codec': 3.973.66
@@ -14965,13 +14943,6 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.8.1
 
-  '@aws-sdk/dynamodb-codec@3.973.65':
-    dependencies:
-      '@aws-sdk/core': 3.982.0
-      '@smithy/core': 3.43.0
-      '@smithy/types': 4.21.0
-      tslib: 2.8.1
-
   '@aws-sdk/dynamodb-codec@3.973.66':
     dependencies:
       '@aws-sdk/core': 3.982.1
@@ -15000,15 +14971,6 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.8.1
 
-  '@aws-sdk/lib-dynamodb@3.1164.0(@aws-sdk/client-dynamodb@3.1192.0)':
-    dependencies:
-      '@aws-sdk/client-dynamodb': 3.1192.0
-      '@aws-sdk/core': 3.982.0
-      '@aws-sdk/util-dynamodb': 3.996.10(@aws-sdk/client-dynamodb@3.1192.0)
-      '@smithy/core': 3.43.0
-      '@smithy/types': 4.21.0
-      tslib: 2.8.1
-
   '@aws-sdk/lib-storage@3.1164.0(@aws-sdk/client-s3@3.1164.0)':
     dependencies:
       '@aws-sdk/client-s3': 3.1164.0
@@ -15017,14 +14979,6 @@ snapshots:
       buffer: 5.6.0
       events: 3.3.0
       stream-browserify: 3.0.0
-      tslib: 2.8.1
-
-  '@aws-sdk/middleware-endpoint-discovery@3.972.41':
-    dependencies:
-      '@aws-sdk/endpoint-cache': 3.972.11
-      '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
-      '@smithy/types': 4.21.0
       tslib: 2.8.1
 
   '@aws-sdk/middleware-endpoint-discovery@3.972.42':
@@ -15144,11 +15098,6 @@ snapshots:
   '@aws-sdk/util-dynamodb@3.996.10(@aws-sdk/client-dynamodb@3.1164.0)':
     dependencies:
       '@aws-sdk/client-dynamodb': 3.1164.0
-      tslib: 2.8.1
-
-  '@aws-sdk/util-dynamodb@3.996.10(@aws-sdk/client-dynamodb@3.1192.0)':
-    dependencies:
-      '@aws-sdk/client-dynamodb': 3.1192.0
       tslib: 2.8.1
 
   '@aws-sdk/xml-builder@3.972.42':

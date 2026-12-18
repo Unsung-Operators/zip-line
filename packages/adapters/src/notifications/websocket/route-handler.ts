@@ -5,7 +5,6 @@ import type {
   SocketClientMessage,
   SocketServerMessage,
 } from "./types.js";
-import { encodeServerMessage } from "./websocket-fanout.js";
 
 /** The parts of an API Gateway v2 WebSocket event the router reads. */
 type SocketRouteEvent = {
@@ -27,6 +26,9 @@ type SocketRouteOptions = {
 };
 
 const OK = { statusCode: 200 };
+
+// Kept local so the socket Lambda bundle does not pull in the fanout and its logging.
+const encodeServerMessage = (message: SocketServerMessage) => JSON.stringify(message);
 
 function parseClientMessage(body: string | null | undefined): SocketClientMessage | undefined {
   if (!body) return undefined;
