@@ -54,10 +54,9 @@ export function createPostgresRoutineStore(prisma: Pick<Db, "routine">): Routine
         const row = await prisma.routine.create({
           data: {
             ...rest,
-            ...(crons === undefined ? {} : { crons: [...crons] }),
-            ...(eventFilters === undefined
-              ? {}
-              : { eventFilters: eventFilters as Prisma.InputJsonValue }),
+            // Neither column has a database default, so they are always written.
+            crons: [...(crons ?? [])],
+            eventFilters: (eventFilters ?? {}) as Prisma.InputJsonValue,
             ...(historyControls == null
               ? {}
               : { historyControls: historyControls as Prisma.InputJsonValue }),

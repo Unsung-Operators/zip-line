@@ -68,12 +68,17 @@ export function describeApprovalRuleContract(
         expect(await store.list(space)).toHaveLength(2);
       }));
 
-    it("keeps connection tool paths case-sensitive", () =>
+    it("keeps connection tool paths case-sensitive and ignores the display name", () =>
       withRules(async ({ store, space }) => {
-        const value = (path: string) => JSON.stringify({ connectionId: "c1", path });
-        await store.save(space, rule("always_allow", "connection_tool", value("Read")));
-        await store.save(space, rule("always_allow", "connection_tool", value("read")));
+        const value = (path: string, connectionName: string) =>
+          `connection-tool:${JSON.stringify({ connectionId: "c1", path, connectionName })}`;
+        await store.save(space, rule("always_allow", "connection_tool", value("Read", "One")));
+        await store.save(space, rule("always_allow", "connection_tool", value("read", "One")));
         expect(await store.list(space)).toHaveLength(2);
+        await store.save(space, rule("never", "connection_tool", value("read", "Renamed")));
+        const rules = await store.list(space);
+        expect(rules).toHaveLength(2);
+        expect(rules.map((r) => r.effect).sort()).toEqual(["always_allow", "never"]);
       }));
 
     it("keepStricter refuses to replace a rule that is not always allow", () =>
