@@ -1615,6 +1615,9 @@ importers:
       '@rakazo/adapter-kit':
         specifier: workspace:*
         version: link:../adapter-kit
+      '@rakazo/dal':
+        specifier: workspace:*
+        version: link:../dal
       '@rakazo/db':
         specifier: workspace:*
         version: link:../db

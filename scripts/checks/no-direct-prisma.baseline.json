@@ -384,7 +384,6 @@
   "packages/auth/src/phone-pairing.ts",
   "packages/auth/src/social.ts",
   "packages/auth/src/token-storage.ts",
-  "packages/memory/src/index.ts",
   "packages/testkit/src/cli/flows.ts",
   "packages/testkit/src/cli/harness.ts",
   "packages/testkit/src/discard-bot-intro.ts",
