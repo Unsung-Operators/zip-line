@@ -23,6 +23,7 @@ import type {
   WebProvider,
 } from "@rakazo/adapter-kit";
 import type { LabFeature, McpSourcePreset } from "@rakazo/contracts";
+import type { MessageSearchStore } from "@rakazo/dal";
 import type { PrismaClient, RunLease, ThreadEvents } from "@rakazo/db";
 import type {
   CloudAgentConnection,
@@ -52,6 +53,8 @@ export interface ExecutorDeps {
   sandbox: SandboxProvider;
   memory: MemoryStore;
   memoryProviders: MemoryProviderResolver;
+  /** Where this chat's history search reads its pages; Postgres full-text when omitted. */
+  messageSearch?: MessageSearchStore;
   home: AgentHomeStore;
   artifacts?: ArtifactStore;
   connector?: ConnectorProvider;

@@ -12,6 +12,7 @@ import {
   messagingDmSurfaceNote,
   nonOwnerChatPrivacyBlock,
 } from "@rakazo/core";
+import { createPostgresComputerStore } from "@rakazo/dal";
 import {
   hasActiveComputerControl,
   mayBeChannelMessage,
@@ -329,18 +330,7 @@ export async function prepareRunComputer(
       let computer = runComputer.ready;
       if (!computer && hold.takeover.resumeCheckpoint) {
         // A resumed turn that used no tools still saves the takeover, but never starts a computer.
-        const current = await deps.prisma.computer.findUnique({
-          where: { id: storedComputer.id },
-          select: {
-            state: true,
-            providerRef: true,
-            kind: true,
-            homeKey: true,
-            controlHolder: true,
-            controlLeaseId: true,
-            controlLeaseExpiresAt: true,
-          },
-        });
+        const current = await createPostgresComputerStore(deps.prisma).get(storedComputer.id);
         // The user may have taken the screen again since answering.
         if (
           current?.state === "running" &&
