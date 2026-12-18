@@ -1,3 +1,5 @@
+import { subscribeSweepTrigger, sweepTimersEnabled } from "@rakazo/adapters";
+
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
@@ -25,4 +27,20 @@ export function startHourlySweep(
     stopping.abort();
     await running;
   };
+}
+
+/**
+ * `startHourlySweep` by default. With `SWEEP_MODE=scheduled` there is no timer and no startup
+ * pass: the sweep runs when `sweep.hourly` arrives on the bus, so an idle database stays quiet.
+ */
+export async function startScheduledSweep(
+  name: string,
+  sweep: (signal: AbortSignal) => Promise<void>,
+  onError: (error: unknown) => void,
+  env: Record<string, string | undefined> = process.env,
+) {
+  if (sweepTimersEnabled(env)) return startHourlySweep(sweep, onError);
+  // Loaded only when configured, so the AWS SDKs stay out of a default server's startup.
+  const { createBusFromEnv } = await import("@rakazo/bus");
+  return subscribeSweepTrigger(createBusFromEnv(env), name, sweep);
 }

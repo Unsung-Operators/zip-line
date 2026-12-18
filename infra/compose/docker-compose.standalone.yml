@@ -220,6 +220,7 @@ services:
       REMOTE_DISK_OBJECT_ENDPOINT:
       WAKEUP_DRIVER: graphile
       RECONCILER_MODE:
+      SWEEP_MODE:
       AGENT_RUNTIME: pi
       API_URL: ${API_URL:-${RAKAZO_PUBLIC_URL:-http://127.0.0.1:5173}}
       MAX_UPLOAD_SIZE_MB:
@@ -717,6 +718,7 @@ services:
       REMOTE_DISK_OBJECT_ENDPOINT:
       WAKEUP_DRIVER: graphile
       RECONCILER_MODE:
+      SWEEP_MODE:
       AGENT_RUNTIME: pi
       API_URL: ${API_URL:-${RAKAZO_PUBLIC_URL:-http://127.0.0.1:5173}}
       MAX_UPLOAD_SIZE_MB:

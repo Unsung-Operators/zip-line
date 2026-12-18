@@ -302,6 +302,7 @@ export * from "./runs/wakeups/job-reconciler.js";
 export * from "./runs/wakeups/run-wakeup.js";
 export * from "./runs/wakeups/scheduled/scheduled-job-publisher.js";
 export * from "./runs/wakeups/scheduled/scheduled-reconciler.js";
+export * from "./runs/wakeups/scheduled/scheduled-sweeps.js";
 export * from "./runs/wakeups/wake-run.js";
 export * from "./runs/wakeups/wakeup.js";
 export { estimateTextTokens } from "./runtime/context/context-selection.js";
