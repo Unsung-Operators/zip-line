@@ -12,3 +12,12 @@ export function resolveDbBackend(env: Env = process.env): DbBackend {
   if ((DB_BACKENDS as readonly string[]).includes(raw)) return raw as DbBackend;
   throw new Error(`Unknown DB_BACKEND "${raw}". Use ${DB_BACKENDS.join(" or ")}.`);
 }
+
+/**
+ * `DAL_ROUTINES_APPROVALS` (D6, #25): off by default, so callers keep today's Prisma code. On, a
+ * caller that has been switched takes the routine and approval-rule stores from the DAL.
+ */
+export function dalRoutinesApprovalsEnabled(env: Env = process.env): boolean {
+  const raw = (env.DAL_ROUTINES_APPROVALS ?? "").trim().toLowerCase();
+  return ["1", "true", "on", "yes", "enabled"].includes(raw);
+}

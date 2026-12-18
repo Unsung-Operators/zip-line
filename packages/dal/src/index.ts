@@ -23,6 +23,7 @@ export * from "./postgres/locks.js";
 export * from "./postgres/unit-of-work.js";
 export * from "./registry.js";
 export * from "./runs/index.js";
+export * from "./routines/index.js";
 export { createDynamoRunLeaseStore } from "./runs/run-lease-store.dynamodb.js";
 export { createPostgresRunLeaseStore } from "./runs/run-lease-store.postgres.js";
 export * from "./search/index.js";
