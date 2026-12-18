@@ -44,11 +44,33 @@ type NewArtifact = {
   readonly version?: number;
 };
 
+/** Who is looking, and which file types stay hidden from them (an MCP app's HTML, kept screenshots). */
+export type ArtifactViewFilter = {
+  /** Sees shared files and this member's own private ones. */
+  readonly viewerUserId: string;
+  readonly excludeMimeTypes: readonly string[];
+};
+
 export interface ArtifactStore {
   /** The artifact, or undefined when the space has none with that id. */
   get(spaceId: string, id: string): Promise<ArtifactRecord | undefined>;
   /** The space's artifacts among `ids` (unknown ids are skipped; order is not guaranteed). */
   getMany(spaceId: string, ids: readonly string[]): Promise<ArtifactRecord[]>;
+  /**
+   * The files a member sees on one bot's own page (not a group's): shared ones and the viewer's
+   * private ones, without the hidden types. Order is not guaranteed.
+   */
+  listForBot(spaceId: string, botId: string, filter: ArtifactViewFilter): Promise<ArtifactRecord[]>;
+  /**
+   * Every version of the family `familyId` belongs to (any member's id will do), newest version
+   * first, as the viewer sees them. Undefined when the anchor is not a file the viewer may see
+   * (missing, another space's, another member's private file, or a hidden type).
+   */
+  listFamily(
+    spaceId: string,
+    familyId: string,
+    filter: ArtifactViewFilter,
+  ): Promise<ArtifactRecord[] | undefined>;
   create(input: NewArtifact): Promise<ArtifactRecord>;
   /** Deletes the metadata and returns what was deleted; undefined when the space has no such artifact. */
   remove(spaceId: string, id: string): Promise<ArtifactRecord | undefined>;

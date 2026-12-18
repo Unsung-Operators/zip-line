@@ -26,6 +26,8 @@ import {
   validateAttachmentMimeType,
   withAbort,
 } from "@rakazo/core";
+import type { Dal } from "@rakazo/dal";
+import { ARTIFACT_STORE, createPostgresArtifactStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import {
   ChatMovedError,
@@ -730,31 +732,24 @@ export async function listSpaceArtifacts(
 
 const NOT_STEP_SCREENSHOT = { mimeType: { notIn: STEP_SCREENSHOT_MIME_TYPES } };
 
+/** The file records on the configured backend; Postgres when the app runs without a DAL. */
+export function artifactRecords(deps: { prisma: Pick<PrismaClient, "artifact">; dal?: Dal }) {
+  return deps.dal
+    ? deps.dal.store(ARTIFACT_STORE)
+    : createPostgresArtifactStore(deps.prisma as PrismaClient);
+}
+
 export async function listArtifactVersions(
-  deps: { prisma: Pick<PrismaClient, "artifact"> },
+  deps: { prisma: Pick<PrismaClient, "artifact">; dal?: Dal },
   actor: Actor,
   input: { familyId: string },
 ) {
-  const anchor = await deps.prisma.artifact.findFirst({
-    // A reply's kept screenshot is the bot's own, not a file a person manages.
-    where: {
-      id: input.familyId,
-      spaceId: actor.spaceId,
-      AND: [memberVisibleWhere(actor.userId)],
-      ...NOT_STEP_SCREENSHOT,
-    },
-    select: { id: true, rootArtifactId: true },
+  // A reply's kept screenshot is the bot's own, not a file a person manages.
+  const rows = await artifactRecords(deps).listFamily(actor.spaceId, input.familyId, {
+    viewerUserId: actor.userId,
+    excludeMimeTypes: STEP_SCREENSHOT_MIME_TYPES,
   });
-  if (!anchor) throw new IsolationError();
-  const rootId = anchor.rootArtifactId ?? anchor.id;
-  const rows = await deps.prisma.artifact.findMany({
-    where: {
-      spaceId: actor.spaceId,
-      AND: [memberVisibleWhere(actor.userId)],
-      OR: [{ id: rootId }, { rootArtifactId: rootId }],
-    },
-    orderBy: { version: "desc" },
-  });
+  if (!rows) throw new IsolationError();
   return rows.map((row) => ({
     id: row.id,
     version: row.version,

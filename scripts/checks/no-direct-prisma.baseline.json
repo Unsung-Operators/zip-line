@@ -110,7 +110,6 @@
   "apps/api/src/routes/capabilities.ts",
   "apps/api/src/routes/computer.ts",
   "apps/api/src/routes/connections.ts",
-  "apps/api/src/routes/content.ts",
   "apps/api/src/routes/context.ts",
   "apps/api/src/routes/mcp-server-accounts.ts",
   "apps/api/src/routes/mcp.ts",

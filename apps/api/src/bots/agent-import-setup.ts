@@ -1,5 +1,6 @@
 import type { Actor, AgentImportSetupState } from "@rakazo/contracts";
 import { mapConcurrent } from "@rakazo/core";
+import { createPostgresMcpServerAssignmentStore, createPostgresMcpServerStore } from "@rakazo/dal";
 import { JsonColumnMismatchError, readJsonColumn, reportJsonColumnOnce } from "@rakazo/db";
 import { z } from "zod";
 import type { AgentImportServices } from "./agent-import.js";
@@ -30,13 +31,13 @@ export async function agentImportSetupState(
   const owner = { spaceId: actor.spaceId, userId: actor.userId };
   const db = services.prisma;
   const [servers, assigned, routines, imports] = await Promise.all([
-    db.mcpServer.findMany({
-      where: { ...owner, id: { in: input.serverIds } },
-      select: { id: true, secretId: true },
+    (services.mcpServers ?? createPostgresMcpServerStore(db)).listByIds({
+      ...owner,
+      ids: input.serverIds,
     }),
-    db.botMcpServer.findMany({
-      where: { ...owner, botId: input.botId, serverId: { in: input.serverIds } },
-      select: { serverId: true },
+    (services.mcpAssignments ?? createPostgresMcpServerAssignmentStore(db)).listForBot({
+      ...owner,
+      botId: input.botId,
     }),
     db.routine.findMany({
       where: { botId: input.botId, id: { in: input.routineIds }, bot: owner },
