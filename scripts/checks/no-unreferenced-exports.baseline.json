@@ -835,7 +835,6 @@
   "packages/db/src/billing/sandbox-allowance.ts:SandboxRunHours",
   "packages/db/src/billing/spending.ts:StoredSpendingLimit",
   "packages/db/src/billing/spending.ts:loadSpendingLimit",
-  "packages/db/src/bots/approval-settings.ts:ApprovalRuleInput",
   "packages/db/src/bots/approval-settings.ts:AutoReviewPreference",
   "packages/db/src/bots/roster-changes.ts:ROSTER_SIGNAL_SPACING_MS",
   "packages/db/src/computers/computers.ts:ComputerKeyInput",

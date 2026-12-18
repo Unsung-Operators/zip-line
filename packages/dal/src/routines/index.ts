@@ -1,0 +1,47 @@
+import { dalRoutinesApprovalsEnabled } from "../config.js";
+import { registerStore } from "../registry.js";
+import type { Dal } from "../types.js";
+import { createDynamoApprovalRuleStore } from "./approval-rule-store.dynamodb.js";
+import type { ApprovalRuleStore } from "./approval-rule-store.js";
+import { APPROVAL_RULE_STORE } from "./approval-rule-store.js";
+import { createPostgresApprovalRuleStore } from "./approval-rule-store.postgres.js";
+import { createDynamoRoutineStore } from "./routine-store.dynamodb.js";
+import type { RoutineStore } from "./routine-store.js";
+import { ROUTINE_STORE } from "./routine-store.js";
+import { createPostgresRoutineStore } from "./routine-store.postgres.js";
+
+export * from "./approval-rule-store.js";
+export { createPostgresApprovalRuleStore } from "./approval-rule-store.postgres.js";
+export * from "./routine-store.js";
+export { createPostgresRoutineStore } from "./routine-store.postgres.js";
+
+registerStore(ROUTINE_STORE, {
+  postgres: ({ postgres }) => {
+    if (!postgres) throw new Error("RoutineStore on postgres needs the database client.");
+    return createPostgresRoutineStore(postgres);
+  },
+  dynamodb: ({ dynamodb }) => {
+    if (!dynamodb) throw new Error("RoutineStore on dynamodb needs the DynamoDB handle.");
+    return createDynamoRoutineStore(dynamodb);
+  },
+});
+
+registerStore(APPROVAL_RULE_STORE, {
+  postgres: ({ postgres }) => {
+    if (!postgres) throw new Error("ApprovalRuleStore on postgres needs the database client.");
+    return createPostgresApprovalRuleStore(postgres);
+  },
+  dynamodb: ({ dynamodb }) => {
+    if (!dynamodb) throw new Error("ApprovalRuleStore on dynamodb needs the DynamoDB handle.");
+    return createDynamoApprovalRuleStore(dynamodb);
+  },
+});
+
+/** The D6 stores when `DAL_ROUTINES_APPROVALS` is on; undefined means keep the Prisma path. */
+export function routineStoresFor(
+  dal: Dal,
+  env: Record<string, string | undefined> = process.env,
+): { routines: RoutineStore; approvalRules: ApprovalRuleStore } | undefined {
+  if (!dalRoutinesApprovalsEnabled(env)) return undefined;
+  return { routines: dal.store(ROUTINE_STORE), approvalRules: dal.store(APPROVAL_RULE_STORE) };
+}

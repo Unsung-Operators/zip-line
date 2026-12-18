@@ -1,0 +1,134 @@
+import { defineStore } from "../types.js";
+
+/**
+ * Routines (D6, epic #1): a bot's scheduled and event-triggered prompts. The store covers the
+ * operations the schedule needs to work with EventBridge Scheduler or a poller alike: read, list,
+ * create, patch, remove, find what is due, and move a routine's `nextRunAt` forward exactly once.
+ */
+export type RoutineThreadMode = "main" | "new" | "keyed";
+
+export type RoutineRecord = {
+  readonly id: string;
+  readonly spaceId: string;
+  readonly botId: string;
+  readonly userId: string;
+  readonly threadId: string | null;
+  readonly name: string;
+  readonly prompt: string;
+  readonly crons: readonly string[];
+  readonly timezone: string;
+  readonly active: boolean;
+  readonly notify: boolean;
+  readonly inChat: boolean;
+  readonly historyControls: unknown;
+  readonly threadMode: RoutineThreadMode;
+  readonly rememberItems: boolean;
+  readonly computerPromptHash: string | null;
+  readonly webhookEnabled: boolean;
+  readonly githubEnabled: boolean;
+  readonly messageProvider: string | null;
+  readonly emailSenders: string | null;
+  readonly eventFilters: unknown;
+  readonly modelProvider: string | null;
+  readonly modelId: string | null;
+  readonly thinkingLevel: string | null;
+  readonly watch: unknown;
+  readonly watchState: unknown;
+  readonly lastRunAt: Date | null;
+  readonly nextRunAt: Date | null;
+  readonly endsAt: Date | null;
+  readonly accountFailures: number;
+  readonly failurePausedAt: Date | null;
+  readonly failurePaused: boolean;
+  readonly resumeOnRestore: boolean;
+  /** Set on routines made in a member's private chat; only that member sees them. */
+  readonly memberUserId: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};
+
+type Immutable = "id" | "spaceId" | "createdAt" | "updatedAt";
+
+/** Fields a caller may leave out take the column defaults of today's `routines` table. */
+type NewRoutine = Pick<RoutineRecord, "spaceId" | "botId" | "userId" | "name" | "prompt"> &
+  Partial<Omit<RoutineRecord, Immutable | "botId" | "userId" | "name" | "prompt">>;
+
+export type RoutinePatch = Partial<Omit<RoutineRecord, Immutable>>;
+
+export type RoutineScope = {
+  readonly spaceId: string;
+  readonly botId?: string;
+  /** A member's private routines; null the shared ones; omitted both. */
+  readonly memberUserId?: string | null;
+};
+
+export interface RoutineStore {
+  get(spaceId: string, id: string): Promise<RoutineRecord | undefined>;
+  /** Routines of the scope, oldest first (ties by id). */
+  list(scope: RoutineScope): Promise<RoutineRecord[]>;
+  create(input: NewRoutine): Promise<RoutineRecord>;
+  /** Applies the patch and bumps `updatedAt`; undefined when the Space has no such routine. */
+  update(spaceId: string, id: string, patch: RoutinePatch): Promise<RoutineRecord | undefined>;
+  /** Deletes the routine and returns what was deleted; undefined when the Space has none. */
+  remove(spaceId: string, id: string): Promise<RoutineRecord | undefined>;
+  /**
+   * Active routines whose `nextRunAt` is at or before `now`, across Spaces, earliest first.
+   * Callers run it as the system: it is the one cross-tenant read, for the poller and the
+   * reconciler.
+   */
+  listDue(now: Date, limit: number): Promise<RoutineRecord[]>;
+  /**
+   * Moves a routine on from the run it was due for: sets `lastRunAt` and `nextRunAt` only while
+   * `nextRunAt` still equals `expectedNextRunAt`. Two schedulers firing the same run, or a retry
+   * of one, advance it once; the loser gets false and must not start a run.
+   */
+  advance(
+    spaceId: string,
+    id: string,
+    step: {
+      readonly expectedNextRunAt: Date;
+      readonly nextRunAt: Date | null;
+      readonly lastRunAt: Date;
+    },
+  ): Promise<boolean>;
+}
+
+export const ROUTINE_STORE = defineStore<RoutineStore>("RoutineStore");
+
+/** The defaults of the `routines` table, shared by every backend. */
+export function routineFromNew(input: NewRoutine, id: string, now: Date): RoutineRecord {
+  return {
+    threadId: null,
+    crons: [],
+    timezone: "UTC",
+    active: false,
+    notify: true,
+    inChat: false,
+    historyControls: null,
+    threadMode: "main",
+    rememberItems: false,
+    computerPromptHash: null,
+    webhookEnabled: false,
+    githubEnabled: false,
+    messageProvider: null,
+    emailSenders: null,
+    eventFilters: {},
+    modelProvider: null,
+    modelId: null,
+    thinkingLevel: null,
+    watch: null,
+    watchState: null,
+    lastRunAt: null,
+    nextRunAt: null,
+    endsAt: null,
+    accountFailures: 0,
+    failurePausedAt: null,
+    failurePaused: false,
+    resumeOnRestore: false,
+    memberUserId: null,
+    ...input,
+    id,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
