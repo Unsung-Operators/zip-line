@@ -1,8 +1,8 @@
 import type { AdapterContext, JobPublisher, SandboxProvider } from "@rakazo/adapter-kit";
 import { computerControlExpireJob, computerControlExpireJobKey } from "@rakazo/adapter-kit";
 import { COMPUTER_CONTROL_LEASE_MS, RELEASED_CONTROL, stoppedComputer } from "@rakazo/core";
+import { createPostgresComputerRunStore } from "@rakazo/dal";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
-import { recordComputerRunEnd } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { wakeRun } from "../../runs/wakeups/wake-run.js";
 import { isSandboxGoneError } from "../sandbox/sandbox-errors.js";
@@ -86,7 +86,8 @@ export async function revokeScreenControl(
       },
       data: stoppedComputer({ machine: "gone", control: "keep" }),
     });
-    if (cleared.count === 1) await recordComputerRunEnd(deps.prisma, computer, "gone");
+    if (cleared.count === 1)
+      await createPostgresComputerRunStore(deps.prisma).recordEnd(computer, "gone");
   }
 }
 
