@@ -3,13 +3,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { Prisma, PrismaClient } from "../database/client.js";
-import type { ThreadSearchPageRequest } from "./history-retrieval.js";
 import {
   historyMessageText,
   historyReadText,
   readHistory,
   searchHistory,
 } from "./history-retrieval.js";
+import type { ThreadSearchPageRequest } from "./history-search-types.js";
 import { historySearchText } from "./history-text.js";
 
 const scope = { spaceId: "space", threadId: "thread", botId: "bot" };

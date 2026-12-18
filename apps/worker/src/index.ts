@@ -3,6 +3,7 @@ import type { JobPublisher, JobQueueOrder, JobWorkerHost } from "@rakazo/adapter
 import { liveModelCatalogEnabled, unwrapEnvFromKeyManager } from "@rakazo/adapters";
 import { loadRootEnv } from "@rakazo/core/node/load-root-env";
 import { stopOnShutdownSignals } from "@rakazo/core/node/shutdown-signals";
+import { createDalFromEnv, MESSAGE_SEARCH_STORE, resolveDbBackend } from "@rakazo/dal";
 import { startWorkerHealth } from "./health.js";
 
 loadRootEnv();
@@ -122,6 +123,10 @@ async function main() {
   const env = runRuntimeEnvFromProcess(process.env);
   // Read per request by model connections; refuse a bad value at boot like the API does.
   openAiCompatAllowPublicHosts();
+  const messageSearch =
+    resolveDbBackend(process.env) === "dynamodb"
+      ? (await createDalFromEnv({ db: prisma })).store(MESSAGE_SEARCH_STORE)
+      : undefined;
   const boardEvents = createBoardEvents(realtime);
   const runtime =
     process.env.AGENT_RUNTIME === "scripted"
@@ -231,6 +236,8 @@ async function main() {
     meetingCalendarSync:
       meetingCalendar && (({ connectionId }) => meetingCalendar.sync(connectionId)),
     prisma,
+    // On DynamoDB the history search reads DynamoDB; on Postgres its own query runs unchanged.
+    messageSearch,
     runtime,
     // Live per-account Codex catalog; never refreshes or writes credentials.
     codexCatalog: new CodexCatalogCache(),
