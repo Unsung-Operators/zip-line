@@ -14,6 +14,8 @@ Part of the AWS serverless epic (B2). Everything here is off by default.
   EventBridge Scheduler has one-second resolution, so expect about 1 s plus invocation time; record
   measured numbers here once the stack is deployed.
 
+See `docs/serverless-routines.md` for routines.
+
 Not covered yet: transactional enqueues (`enqueueIn`) stay on the database queue; infra for the
 schedule group, role and tick schedule; publishers for the three trigger topics.
 

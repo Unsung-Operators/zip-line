@@ -253,7 +253,6 @@
   "packages/adapters/src/models/model-roles.test-support.ts",
   "packages/adapters/src/models/model-roles.ts",
   "packages/adapters/src/models/model-selection.ts",
-  "packages/adapters/src/notifications/push-token-store.ts",
   "packages/adapters/src/pages/page-revision.ts",
   "packages/adapters/src/payments/paid-request.ts",
   "packages/adapters/src/payments/payment-wallets.ts",
