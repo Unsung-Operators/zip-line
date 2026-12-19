@@ -57,10 +57,10 @@ import { recordVaultItemUse } from "../secrets/vault/vault-activity.js";
 import type { SafeWebFetchOptions } from "../web/web-ssrf.js";
 import { fetchSafeHttpRequest } from "../web/web-ssrf.js";
 import { endWatchPastItsEnd } from "./routine-end.js";
-import { approvalRulesOf } from "./routine-stores.js";
 import type { RoutineMcpEventBatch, RoutineMcpEvents } from "./routine-mcp-watch.js";
 import { checkRoutineMcpWatch, storedMcpWatchState } from "./routine-mcp-watch.js";
 import { checkRestockPage, compareRestockObservation } from "./routine-restock-watch.js";
+import { approvalRulesOf } from "./routine-stores.js";
 import { storedRoutineFilter } from "./routine-triggers.js";
 import {
   ROUTINE_WATCH_NOTE_START,

@@ -1,6 +1,13 @@
+import type { ActionApprovalRule } from "@rakazo/core";
 import type { ApprovalRuleStore, RoutineRecord, RoutineStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
-import { approvalRuleOwner, listApprovalRules, readRoutineOwner, readRoutinePrompt, readRoutineSchedule } from "@rakazo/db";
+import {
+  approvalRuleOwner,
+  listApprovalRules,
+  readRoutineOwner,
+  readRoutinePrompt,
+  readRoutineSchedule,
+} from "@rakazo/db";
 
 /**
  * The routine and approval-rule stores of a deployment that sets `DAL_ROUTINES_APPROVALS`. Unset,
@@ -29,8 +36,8 @@ export async function routineOwnerId(
 
 export type RoutineScheduleView = Pick<
   RoutineRecord,
-  "name" | "timezone" | "crons" | "watch" | "endsAt" | "active" | "nextRunAt"
->;
+  "name" | "timezone" | "watch" | "endsAt" | "active" | "nextRunAt"
+> & { crons: string[] };
 
 /** What a routine's run is told about its schedule, or null when the routine is gone. */
 export async function routineScheduleView(
@@ -43,7 +50,7 @@ export async function routineScheduleView(
       ? {
           name: row.name,
           timezone: row.timezone,
-          crons: row.crons,
+          crons: [...row.crons],
           watch: row.watch,
           endsAt: row.endsAt,
           active: row.active,
@@ -76,7 +83,9 @@ export async function approvalRulesOf(
   prisma: PrismaClient,
   scope: { userId: string; spaceId: string },
 ) {
-  if (stores.approvalRules)
-    return stores.approvalRules.list(await approvalRuleOwner(prisma, scope));
-  return listApprovalRules(prisma, scope);
+  // The records carry a Date where the contract's rule names a string, as Prisma's rows always did.
+  const rules = stores.approvalRules
+    ? await stores.approvalRules.list(await approvalRuleOwner(prisma, scope))
+    : await listApprovalRules(prisma, scope);
+  return rules as unknown as ActionApprovalRule[];
 }
