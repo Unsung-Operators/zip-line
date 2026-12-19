@@ -57,3 +57,28 @@ export async function setThreadRunSize(
   });
   return count > 0;
 }
+
+/** The sizes that decide whether a run may move to a larger tier (S4): its own and its thread's and bot's. */
+export function findRunSizes(
+  prisma: PrismaClient,
+  runId: string,
+): Promise<{ run: string | null; thread: string | null; bot: string | null } | null> {
+  return runAsSystem("run upsize", async () => {
+    const run = await prisma.run.findUnique({
+      where: { id: runId },
+      select: {
+        runSize: true,
+        thread: { select: { runSize: true } },
+        bot: { select: { runSize: true } },
+      },
+    });
+    return run ? { run: run.runSize, thread: run.thread.runSize, bot: run.bot.runSize } : null;
+  });
+}
+
+/** Moves the run to `size`; the next dispatch keeps it, since a size on the run wins. */
+export async function setRunSize(prisma: PrismaClient, runId: string, size: string): Promise<void> {
+  await runAsSystem("run upsize", () =>
+    prisma.run.update({ where: { id: runId }, data: { runSize: size } }),
+  );
+}

@@ -8,7 +8,7 @@ import {
   workRunSize,
 } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
-import { runAsSystem } from "@rakazo/db";
+import { findRunSizes, setRunSize } from "@rakazo/db";
 
 /** What the executor tells one run about the invocation it is running in. */
 export interface RunYield {
@@ -77,9 +77,7 @@ export class RunContinuations {
     const target = this.upsizing.get(runId);
     if (!target) return;
     this.upsizing.delete(runId);
-    await runAsSystem("run upsize", () =>
-      this.prisma.run.update({ where: { id: runId }, data: { runSize: target } }),
-    );
+    await setRunSize(this.prisma, runId, target);
   }
 
   /**
@@ -91,19 +89,10 @@ export class RunContinuations {
     if (!runAutoUpsizeEnabled(this.env)) return undefined;
     const work = workRunSize(this.env);
     if (!work) return undefined;
-    const run = await runAsSystem("run upsize", () =>
-      this.prisma.run.findUnique({
-        where: { id: runId },
-        select: {
-          runSize: true,
-          thread: { select: { runSize: true } },
-          bot: { select: { runSize: true } },
-        },
-      }),
-    );
-    if (!run || run.thread.runSize || run.bot.runSize) return undefined;
+    const sizes = await findRunSizes(this.prisma, runId);
+    if (!sizes || sizes.thread || sizes.bot) return undefined;
     const base = deploymentRunSize(this.env);
-    if (run.runSize && run.runSize !== base) return undefined;
+    if (sizes.run && sizes.run !== base) return undefined;
     return isLargerRunSize(work, base) ? work : undefined;
   }
 }
