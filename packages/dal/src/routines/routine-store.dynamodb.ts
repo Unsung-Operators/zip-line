@@ -178,9 +178,7 @@ export function createDynamoRoutineStore(
     readonly spacesOf?: (userId: string) => Promise<readonly string[]>;
   } = {},
 ): RoutineStore {
-  const missingLoaders = (["pausedSpaces", "spacesOf"] as const).filter(
-    (name) => !options[name],
-  );
+  const missingLoaders = (["pausedSpaces", "spacesOf"] as const).filter((name) => !options[name]);
 
   async function read(spaceId: string, id: string): Promise<Item | undefined> {
     const { GetCommand } = await import("@aws-sdk/lib-dynamodb");
@@ -282,7 +280,8 @@ export function createDynamoRoutineStore(
           ...patch,
           updatedAt: now,
         };
-        if (await write(toItem(next, Number(existing.v) + 1, existing), Number(existing.v))) return next;
+        if (await write(toItem(next, Number(existing.v) + 1, existing), Number(existing.v)))
+          return next;
       }
       throw new Error(`Routine ${id} kept changing; gave up updating it.`);
     },
@@ -434,7 +433,8 @@ export function createDynamoRoutineStore(
           updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime())),
         };
         // A concurrent write bumps the version; read again, and a lost race ends at the nextRunAt check.
-        if (await write(toItem(next, Number(existing.v) + 1, existing), Number(existing.v))) return true;
+        if (await write(toItem(next, Number(existing.v) + 1, existing), Number(existing.v)))
+          return true;
       }
       throw new Error(`Routine ${id} kept changing; gave up advancing it.`);
     },
