@@ -2,7 +2,14 @@ import type { BackgroundJobHandlers } from "@rakazo/adapter-kit";
 import { lambdaExecutorEnabled } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging";
 
-type ExecutorRuntime = { handlers: BackgroundJobHandlers; stop(): Promise<void> };
+type ExecutorRuntime = {
+  handlers: BackgroundJobHandlers;
+  stop(): Promise<void>;
+  /** Waits for the continuation messages a run published, so the function does not end first. */
+  settled(): Promise<void>;
+  /** Tells the runs of an invocation how long it has left (S4, #15). */
+  beginInvocation(remainingMs: number): void;
+};
 
 let provide!: (runtime: ExecutorRuntime) => void;
 let fail!: (error: unknown) => void;

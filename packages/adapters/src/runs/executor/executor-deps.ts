@@ -38,6 +38,7 @@ import type { MessagingDelivery } from "../../messaging/messaging-delivery.js";
 import type { PhoneCallService } from "../../phone-calls/phone-call-service.js";
 import type { CodexLiveCatalog } from "../../runtime/pi/models/pi-codex-catalog.js";
 import type { TicketChangeNotifier } from "../../tasks/ticket-changes.js";
+import type { RunYield } from "../lambda/run-continuation.js";
 
 export interface ExecutorDeps {
   /** The present moment the agent is told; evals move it to a follow-up's due time. */
@@ -149,6 +150,14 @@ export interface ExecutorDeps {
    * `shutdownSignal` (see `drainRuns`): from then on it claims no run.
    */
   stoppingSignal?: AbortSignal;
+  /**
+   * The Lambda executor's continuation across invocations (S4): when present, a turn yields at a
+   * step boundary near the invocation's deadline or before a small run's first work tool.
+   */
+  continuations?: {
+    yieldFor(runId: string): Promise<RunYield | undefined>;
+    handingBack(runId: string): Promise<void>;
+  };
   /** Tells running attempts their run or computer lease changed; without it they poll as before. */
   realtime?: RealtimeFanout;
   /** Set by withRunLease for one attempt; that run's history writes carry its lease. */

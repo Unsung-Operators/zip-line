@@ -61,6 +61,7 @@ import {
   PostgresRealtimeFanout,
   RemoteDiskAgentHomeStore,
   RUN_DRAIN_MS,
+  RunContinuations,
   RunJobPublisher,
   RunWorkerHost,
   reconcilerTimersEnabled,
@@ -70,6 +71,7 @@ import {
   ScriptedAgentRuntime,
   SpaceMemoryProviderResolver,
   sandboxProviderOptionsFromEnv,
+  settleRunDispatches,
   shutdownPiTelemetry,
   startServerFoundation,
   UserDevices,
@@ -251,6 +253,10 @@ async function main() {
     webOrigin: env.webOrigin,
   });
   const phoneCalls = await configuredPhoneCalls({ prisma, events, jobs, realtime, notifications });
+  // Only the run executor Lambda continues runs across invocations (S4, #15).
+  const continuations = inExecutorLambda()
+    ? new RunContinuations(prisma, process.env)
+    : undefined;
   const { executor, jobHandlers, messagingDelivery, teamChat } = createRunRuntime(env, connectors, {
     analytics,
     phoneCalls,
@@ -300,6 +306,7 @@ async function main() {
     paymentWallet,
     realtime,
     stoppingSignal: shutdown.signal,
+    continuations,
     shutdownSignal: runDrain.signal,
     runSignals,
   });
@@ -377,7 +384,12 @@ async function main() {
   };
   // The run executor Lambda only needs the handlers; it starts no job host, reconciler or health check.
   if (inExecutorLambda()) {
-    provideExecutorRuntime({ handlers: jobHandlers, stop });
+    provideExecutorRuntime({
+      handlers: jobHandlers,
+      stop,
+      settled: () => settleRunDispatches(runs),
+      beginInvocation: (remainingMs) => continuations?.beginInvocation(remainingMs),
+    });
     return;
   }
   // Exit rather than wait on a hung job that was handed back, which another worker now retries.

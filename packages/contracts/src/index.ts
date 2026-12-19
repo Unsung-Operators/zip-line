@@ -98,6 +98,7 @@ export * from "./routines/routine.js";
 export * from "./routines/routine-watch.js";
 export * from "./rpc/app-contract.js";
 export * from "./runs/run-size.js";
+export * from "./runs/run-continuation.js";
 export * from "./runs/runs.js";
 export * from "./settings-scope.js";
 export * from "./skills/agent-skills.js";
