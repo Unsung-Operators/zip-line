@@ -255,6 +255,24 @@ export class ZiplineServerlessStack extends Stack {
     }
     connections.grantReadWriteData(worker);
 
+    // RUN_EXECUTOR=lambda (S3, #14): the API and worker publish due runs to the bus with the size
+    // chosen for them, and the executor of that size runs them. Off by default.
+    if (config.runExecutor === "lambda") {
+      for (const f of [api, worker, ...Object.values(executors)]) {
+        f.addEnvironment("RUN_EXECUTOR", "lambda");
+        f.addEnvironment("LAMBDA_RUN_SIZES", config.runSizes.map((size) => size.name).join(","));
+        f.addEnvironment("LAMBDA_RUN_SIZE_DEFAULT", config.defaultRunSize);
+        f.addEnvironment("BUS_DRIVER", "aws");
+        f.addEnvironment("BUS_NAME_PREFIX", `${name}-`);
+        f.addEnvironment("BUS_PROVISION", "false");
+        f.addEnvironment("BUS_PAYLOAD_BUCKET", payloads.bucketName);
+        // The bus driver looks the topic up by name before publishing.
+        f.addToRolePolicy(
+          new iam.PolicyStatement({ actions: ["sns:CreateTopic"], resources: [bus.topicArn] }),
+        );
+      }
+    }
+
     // --- APIs -------------------------------------------------------------------------------
     this.httpApi = new apigw.HttpApi(this, "HttpApi", {
       apiName: `${name}-http`,
