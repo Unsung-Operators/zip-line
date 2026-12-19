@@ -31,7 +31,6 @@ import {
   createThreadMessageInTransaction,
   isPrivateBot,
   JsonColumnMismatchError,
-  listApprovalRules,
   PRIVATE_CHAT_COMPUTER_OFF,
   parseComputerMode,
   reportJsonColumnOnce,
@@ -58,6 +57,7 @@ import { recordVaultItemUse } from "../secrets/vault/vault-activity.js";
 import type { SafeWebFetchOptions } from "../web/web-ssrf.js";
 import { fetchSafeHttpRequest } from "../web/web-ssrf.js";
 import { endWatchPastItsEnd } from "./routine-end.js";
+import { approvalRulesOf } from "./routine-stores.js";
 import type { RoutineMcpEventBatch, RoutineMcpEvents } from "./routine-mcp-watch.js";
 import { checkRoutineMcpWatch, storedMcpWatchState } from "./routine-mcp-watch.js";
 import { checkRestockPage, compareRestockObservation } from "./routine-restock-watch.js";
@@ -602,7 +602,7 @@ async function readTool(
       ctx.connectedConnections?.map((row) => row.externalId),
     ),
     readOnly: declaredRead(resolved.tool),
-    rules: (await listApprovalRules(deps.prisma, {
+    rules: (await approvalRulesOf(deps.prisma, {
       userId: routine.userId,
       spaceId: routine.spaceId,
     })) as ActionApprovalRule[],

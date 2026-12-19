@@ -15,6 +15,7 @@ import type { RunMediaSources } from "../../media/media-sources.js";
 import { shownRecalledMemory } from "../../memory/recalled-memory.js";
 import { routineItemsPrompt } from "../../routines/items/routine-items.prompt.js";
 import { ROUTINE_ITEMS_TOOL } from "../../routines/items/routine-items.tool-definition.js";
+import { routineScheduleView } from "../../routines/routine-stores.js";
 import { routineEnded } from "../../routines/routine-end.js";
 import { lateRoutineRunInstruction } from "../../routines/routine-lateness.prompt.js";
 import { routineRunInstruction } from "../../routines/routine-run.prompt.js";
@@ -425,18 +426,7 @@ export async function buildTurnPrompt(
       run.trigger === "routine" && run.routineId
         ? bestEffort(
             "load the routine for its run's prompt",
-            deps.prisma.routine.findUnique({
-              where: { id: run.routineId },
-              select: {
-                name: true,
-                timezone: true,
-                crons: true,
-                watch: true,
-                endsAt: true,
-                active: true,
-                nextRunAt: true,
-              },
-            }),
+            routineScheduleView(deps.prisma, { id: run.routineId, spaceId: run.spaceId }),
           )
         : Promise.resolve(undefined),
       // Other members' account names are text the owner of a routine with their computer never approved.

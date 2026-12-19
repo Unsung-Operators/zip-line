@@ -14,7 +14,6 @@ import { sitesInText, urlSite } from "@rakazo/core/egress";
 import {
   findAutoReviewPreference,
   JsonColumnMismatchError,
-  listApprovalRules,
   readMessageBlocks,
   reportJsonColumnOnce,
   storedBatchActions,
@@ -27,6 +26,7 @@ import {
 } from "../../approvals/review-owner-messages.js";
 import type { EffectiveModelRole } from "../../models/model-roles.js";
 import { effectiveApprovalModel } from "../../models/model-roles.js";
+import { approvalRulesOf } from "../../routines/routine-stores.js";
 import { routineTaskInstructions } from "../../routines/routine-watch.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import { CATALOG_APPROVAL_TOOL, PASSED_EFFECT_STATUSES } from "../lifecycle/run-effects.js";
@@ -107,7 +107,7 @@ export function createRunTrustLoaders(
   } = input;
   let approvalRulesPromise: Promise<ActionApprovalRule[]> | undefined;
   const loadApprovalRules = () => {
-    approvalRulesPromise ??= listApprovalRules(deps.prisma, {
+    approvalRulesPromise ??= approvalRulesOf(deps.prisma, {
       userId: run.userId,
       spaceId: run.spaceId,
     }).then((rules) => rules as ActionApprovalRule[]);

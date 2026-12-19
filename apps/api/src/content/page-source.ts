@@ -5,7 +5,7 @@ import type {
   ConnectorProvider,
   ConnectorTool,
 } from "@rakazo/adapter-kit";
-import { connectedContextFor, declaredRead } from "@rakazo/adapters";
+import { approvalRulesOf, connectedContextFor, declaredRead } from "@rakazo/adapters";
 import type {
   PageLiveBinding,
   PageSourceError,
@@ -28,7 +28,7 @@ import {
   withAbort,
 } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { IsolationError, listApprovalRules } from "@rakazo/db";
+import { IsolationError } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { pageLiveBindings } from "@rakazo/page-kit/compile";
 import { windowCounter } from "../http/window-counter.js";
@@ -249,7 +249,7 @@ export function pageSourceReader(deps: { prisma: PrismaClient; connectors: Reade
       binding: storedPageBinding(deps.prisma),
       context: (viewer) => connectedContextFor(deps.prisma, viewer),
       rules: async (viewer) =>
-        (await listApprovalRules(deps.prisma, viewer)) as ActionApprovalRule[],
+        (await approvalRulesOf(deps.prisma, viewer)) as unknown as ActionApprovalRule[],
     });
     readers.set(deps.prisma, reader);
   }

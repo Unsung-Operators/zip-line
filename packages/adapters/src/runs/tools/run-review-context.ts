@@ -2,6 +2,7 @@ import { redactSecrets, textEditsGiven, writesRoutinePrompt } from "@rakazo/core
 import { bestEffort } from "@rakazo/logging";
 import { reviewOwnerMessages } from "../../approvals/review-owner-messages.js";
 import { outsideOnlyTargets, taskPromptIsOutside } from "../../approvals/review-target-sources.js";
+import { routinePromptOf } from "../../routines/routine-stores.js";
 import { findRoutinesTarget } from "../../routines/routine-target.js";
 import { editText } from "../../tools/text-edits.js";
 import type { RunContext } from "../assembly/run-context.js";
@@ -66,14 +67,11 @@ export async function routinePromptsForReview(
     ).then((target) =>
       "error" in target
         ? null
-        : ctx.deps.prisma.routine.findFirst({
-            where: {
-              id: routineId,
-              spaceId: ctx.run.spaceId,
-              botId: target.botId,
-              ...(target.groupThreadId ? { threadId: target.groupThreadId } : {}),
-            },
-            select: { prompt: true },
+        : routinePromptOf(ctx.deps.prisma, {
+            id: routineId,
+            spaceId: ctx.run.spaceId,
+            botId: target.botId,
+            threadId: target.groupThreadId,
           }),
     ),
   );
