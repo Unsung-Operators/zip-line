@@ -1,4 +1,5 @@
 import { dispatchBackgroundJob } from "@rakazo/adapter-kit";
+import { loadSecretEnv } from "@rakazo/adapters";
 import { runAsSystem } from "@rakazo/db";
 import { getLogger, runCorrelatedJob } from "@rakazo/logging";
 import { executorRuntime } from "./executor-runtime.js";
@@ -27,7 +28,13 @@ export async function handler(
   batchItemFailures: { itemIdentifier: string }[];
 }> {
   // The worker's startup builds the handlers and hands them over instead of starting its job host.
-  booted ??= import("../index.js");
+  // It reads DATABASE_URL and the other secrets, so they are set first. A failed read is retried.
+  booted ??= loadSecretEnv()
+    .then(() => import("../index.js"))
+    .catch((error: unknown) => {
+      booted = undefined;
+      throw error;
+    });
   await booted;
   const { handlers, settled, beginInvocation } = await executorRuntime();
   const batchItemFailures: { itemIdentifier: string }[] = [];

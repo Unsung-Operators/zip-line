@@ -213,3 +213,63 @@ test("RUN_EXECUTOR=lambda is set on the functions only with ZIPLINE_RUN_EXECUTOR
   assert.ok(on.includes('"LAMBDA_RUN_SIZE_DEFAULT":"512mb"'));
   assert.throws(() => template({ ZIPLINE_RUN_EXECUTOR: "ec2" }), /ZIPLINE_RUN_EXECUTOR/);
 });
+
+test("the API and executors read DATABASE_URL and other secrets from ZIPLINE_ENV_SECRET_ARN, which is not in the template", () => {
+  const arn = "arn:aws:secretsmanager:us-east-1:840854325365:secret:zipline-nonprod-env-AbCdEf";
+  const functions = (t: Template) =>
+    t.findResources("AWS::Lambda::Function") as Record<
+      string,
+      { Properties: { FunctionName: string; Environment?: { Variables: Record<string, unknown> } } }
+    >;
+  const off = functions(template().template);
+  for (const f of Object.values(off))
+    assert.equal(f.Properties.Environment?.Variables.ZIPLINE_ENV_SECRET_ARN, undefined);
+
+  const { template: on } = template({
+    ZIPLINE_ENV_SECRET_ARN: arn,
+    ZIPLINE_RUN_EXECUTOR: "lambda",
+    ZIPLINE_RUN_CONTINUE_AT: "0.7",
+    ZIPLINE_DB_POOL_MAX: "3",
+  });
+  const byName = Object.values(functions(on));
+  for (const role of ["api", "executor-512mb", "executor-10gb"]) {
+    const vars = byName.find((f) => f.Properties.FunctionName === `zipline-nonprod-${role}`)
+      ?.Properties.Environment?.Variables;
+    assert.ok(vars, role);
+    assert.equal(vars.ZIPLINE_ENV_SECRET_ARN, arn);
+    assert.equal(vars.NODE_ENV, "production");
+    assert.equal(vars.DB_POOL_MAX, "3");
+    assert.equal(vars.REALTIME_DRIVER, "websocket");
+    assert.equal(vars.BUS_DRIVER, "aws");
+    assert.ok(vars.REALTIME_WS_SECRET_ARN);
+    assert.ok(!JSON.stringify(vars).includes("postgres://"));
+  }
+  const exec = byName.find((f) => f.Properties.FunctionName === "zipline-nonprod-executor-512mb")
+    ?.Properties.Environment?.Variables;
+  assert.equal(exec?.RUN_FUNCTION_TIMEOUT_MS, "900000");
+  assert.equal(exec?.RUN_CONTINUE_AT, "0.7");
+  const policies = JSON.stringify(on.findResources("AWS::IAM::Policy"));
+  assert.ok(policies.includes(arn));
+  assert.throws(() => template({ ZIPLINE_ENV_SECRET_ARN: "not-an-arn" }), /ZIPLINE_ENV_SECRET_ARN/);
+  assert.throws(() => template({ ZIPLINE_DB_POOL_MAX: "0" }), /ZIPLINE_DB_POOL_MAX/);
+});
+
+test("deploy.env supplies settings that the environment may override, and blanks are unset", async () => {
+  const { readDeployEnv } = await import("../bin/zipline.js");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const file = join(mkdtempSync(join(tmpdir(), "zl-")), "deploy.env");
+  writeFileSync(
+    file,
+    "# c\nZIPLINE_RUN_EXECUTOR=lambda\nZIPLINE_DB_POOL_MAX=\nZIPLINE_STAGE = qa\n",
+  );
+  const merged = readDeployEnv(
+    { ZIPLINE_STAGE: "prod", ZIPLINE_CORS_ORIGINS: "" },
+    new URL(`file://${file}`),
+  );
+  assert.equal(merged.ZIPLINE_RUN_EXECUTOR, "lambda");
+  assert.equal(merged.ZIPLINE_STAGE, "prod");
+  assert.equal(merged.ZIPLINE_DB_POOL_MAX, undefined);
+  assert.equal(merged.ZIPLINE_CORS_ORIGINS, undefined);
+});

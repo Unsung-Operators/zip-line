@@ -261,6 +261,17 @@ export class ZiplineServerlessStack extends Stack {
     }
     connections.grantReadWriteData(worker);
 
+    // The bus driver looks the topic up by name before publishing, so publishers may also create it.
+    const addBusEnvironment = (f: lambda.Function) => {
+      f.addEnvironment("BUS_DRIVER", "aws");
+      f.addEnvironment("BUS_NAME_PREFIX", `${name}-`);
+      f.addEnvironment("BUS_PROVISION", "false");
+      f.addEnvironment("BUS_PAYLOAD_BUCKET", payloads.bucketName);
+      f.addToRolePolicy(
+        new iam.PolicyStatement({ actions: ["sns:CreateTopic"], resources: [bus.topicArn] }),
+      );
+    };
+
     // RUN_EXECUTOR=lambda (S3, #14): the API and worker publish due runs to the bus with the size
     // chosen for them, and the executor of that size runs them. Off by default.
     if (config.runExecutor === "lambda") {
@@ -268,14 +279,40 @@ export class ZiplineServerlessStack extends Stack {
         f.addEnvironment("RUN_EXECUTOR", "lambda");
         f.addEnvironment("LAMBDA_RUN_SIZES", config.runSizes.map((size) => size.name).join(","));
         f.addEnvironment("LAMBDA_RUN_SIZE_DEFAULT", config.defaultRunSize);
-        f.addEnvironment("BUS_DRIVER", "aws");
-        f.addEnvironment("BUS_NAME_PREFIX", `${name}-`);
-        f.addEnvironment("BUS_PROVISION", "false");
-        f.addEnvironment("BUS_PAYLOAD_BUCKET", payloads.bucketName);
-        // The bus driver looks the topic up by name before publishing.
-        f.addToRolePolicy(
-          new iam.PolicyStatement({ actions: ["sns:CreateTopic"], resources: [bus.topicArn] }),
-        );
+        addBusEnvironment(f);
+      }
+    }
+
+    // The API and the executors read their secrets (DATABASE_URL, ENCRYPTION_KEY, provider keys) from
+    // one Secrets Manager secret at cold start, so no secret is in the template or the function
+    // configuration. The secret is created and filled outside the stack; see docs/deploy-s1-s4.md.
+    // With it set the API and executors also run on the stack's bus, DynamoDB and WebSocket API.
+    if (config.envSecretArn) {
+      const envSecret = secretsmanager.Secret.fromSecretCompleteArn(
+        this,
+        "EnvSecret",
+        config.envSecretArn,
+      );
+      for (const f of [api, ...Object.values(executors)]) {
+        envSecret.grantRead(f);
+        grantSecret.grantRead(f);
+        f.addEnvironment("ZIPLINE_ENV_SECRET_ARN", config.envSecretArn);
+        f.addEnvironment("REALTIME_WS_SECRET_ARN", grantSecret.secretArn);
+        f.addEnvironment("REALTIME_DRIVER", "websocket");
+        f.addEnvironment("DYNAMODB_TABLE", table.tableName);
+        f.addEnvironment("NODE_ENV", "production");
+        // A function environment holds one invocation at a time: a small pool, and Postgres sees
+        // (concurrent environments x this) connections.
+        f.addEnvironment("DB_POOL_MAX", String(config.dbPoolMax));
+        addBusEnvironment(f);
+      }
+    }
+    if (config.runExecutor === "lambda") {
+      for (const f of Object.values(executors)) {
+        // The deadline the executor measures elapsed time against (S4); the functions' own timeout.
+        f.addEnvironment("RUN_FUNCTION_TIMEOUT_MS", String(Duration.minutes(15).toMilliseconds()));
+        for (const [key, value] of Object.entries(config.continuation))
+          f.addEnvironment(key, value);
       }
     }
 

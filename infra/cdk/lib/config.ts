@@ -18,6 +18,12 @@ export interface ZiplineConfig {
   defaultRunSize: string;
   /** `lambda` sets RUN_EXECUTOR=lambda on the API, worker and executors; `local` (default) keeps runs in-process. */
   runExecutor: "local" | "lambda";
+  /** Secrets Manager secret (JSON of environment variables, e.g. DATABASE_URL) the API and executors read at cold start (ZIPLINE_ENV_SECRET_ARN); empty adds none. */
+  envSecretArn: string;
+  /** Postgres connections each API or executor environment may open (ZIPLINE_DB_POOL_MAX, default 2). */
+  dbPoolMax: number;
+  /** S4 settings passed to the executors when set: ZIPLINE_RUN_CONTINUE_AT, ZIPLINE_RUN_AUTO_UPSIZE, ZIPLINE_RUN_SIZE_WORK. */
+  continuation: Record<string, string>;
 }
 
 const DEFAULT_RUN_SIZES =
@@ -44,6 +50,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ZiplineConfig 
       .map((origin) => origin.trim())
       .filter(Boolean),
     ...readRunSizes(env),
+    envSecretArn: readSecretArn(env.ZIPLINE_ENV_SECRET_ARN),
+    dbPoolMax: readPoolMax(env.ZIPLINE_DB_POOL_MAX),
+    continuation: readContinuation(env),
   };
 }
 
@@ -84,4 +93,32 @@ function readRunSizes(env: NodeJS.ProcessEnv) {
   if (executor !== "local" && executor !== "lambda")
     throw new Error(`ZIPLINE_RUN_EXECUTOR must be local or lambda: ${executor}`);
   return { runSizes, defaultRunSize, runExecutor: executor } as const;
+}
+
+function readSecretArn(value: string | undefined): string {
+  const arn = value?.trim() ?? "";
+  if (arn && !/^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:\d{12}:secret:.+/.test(arn))
+    throw new Error(`ZIPLINE_ENV_SECRET_ARN must be a Secrets Manager secret ARN: ${arn}`);
+  return arn;
+}
+
+function readPoolMax(value: string | undefined): number {
+  if (value === undefined || value.trim() === "") return 2;
+  const max = Number(value);
+  if (!Number.isInteger(max) || max < 1 || max > 20)
+    throw new Error(`ZIPLINE_DB_POOL_MAX must be a whole number from 1 to 20: ${value}`);
+  return max;
+}
+
+function readContinuation(env: NodeJS.ProcessEnv): Record<string, string> {
+  const settings: Record<string, string> = {};
+  for (const [from, to] of [
+    ["ZIPLINE_RUN_CONTINUE_AT", "RUN_CONTINUE_AT"],
+    ["ZIPLINE_RUN_AUTO_UPSIZE", "RUN_AUTO_UPSIZE"],
+    ["ZIPLINE_RUN_SIZE_WORK", "LAMBDA_RUN_SIZE_WORK"],
+  ] as const) {
+    const value = env[from]?.trim();
+    if (value) settings[to] = value;
+  }
+  return settings;
 }
