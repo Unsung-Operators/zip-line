@@ -1,3 +1,4 @@
+import { flush } from "@rakazo/core/test-async";
 import { describe, expect, it } from "vitest";
 import { createRunStarter } from "./lambda-run-starter.js";
 
@@ -46,7 +47,7 @@ describe("createRunStarter", () => {
   it("leaves a run due later to the scheduler", async () => {
     const { starter, published } = setup({ RUN_EXECUTOR: "lambda" });
     starter.start("run1", new Date(Date.now() + 60_000));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flush();
     expect(published).toEqual([]);
   });
 
