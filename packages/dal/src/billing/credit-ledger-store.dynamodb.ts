@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { DYNAMO_TRANSACTION_ITEM_LIMIT } from "../dynamodb/keys.js";
 import { DynamoWriteSet } from "../dynamodb/unit-of-work.js";
+import { createUserCaps } from "./credit-ledger-store.dynamodb.cap.js";
 import type { PurchaseContext } from "./credit-ledger-store.dynamodb.purchases.js";
 import { createPurchaseMethods } from "./credit-ledger-store.dynamodb.purchases.js";
 import type { Allocation, Item, Lot } from "./credit-ledger-store.dynamodb.shared.js";
@@ -79,6 +80,8 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
     );
     return result.Item;
   }
+
+  const caps = createUserCaps(handle, get);
 
   async function query(
     org: string,
@@ -334,6 +337,8 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
 
   return {
     journalled: false,
+    setUserCap: (userId, capMicros) => caps.set(userId, capMicros),
+    userCapStatus: (userId) => caps.status(userId),
 
     async reserve({ organizationId, amountMicros, callId, attribution, now = new Date() }) {
       checkMicros(amountMicros, "reservation amount");
@@ -360,6 +365,8 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
             throw new Error("Model call funding snapshot changed");
           return { reservationId: id };
         }
+        const userId = attribution?.userId;
+        const cap = userId ? await caps.check(userId, amountMicros) : undefined;
         const wallet = await get(walletKey(organizationId));
         if (num(wallet?.balanceMicros) < amountMicros) throw new CreditsExhaustedError();
         const lots = await openLots(organizationId, now.getTime(), amountMicros);
@@ -375,6 +382,7 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
         const id = entryId(organizationId, createdAt, callId);
         const writes = new DynamoWriteSet(handle.table);
         walletAdd(writes, organizationId, -amountMicros, amountMicros);
+        if (userId && cap) caps.apply(writes, userId, cap, amountMicros, true);
         writes.put(
           { ...pointerKey(source), entity: "CreditSource", organizationId, entryId: id },
           { expression: "attribute_not_exists(pk)" },
@@ -434,6 +442,9 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
         const allocations = ((item.allocations ?? []) as Allocation[]).map((a) => ({ ...a }));
         const difference = amountMicros - current;
         const writes = new DynamoWriteSet(handle.table);
+        const userId = ((item.attribution ?? {}) as { userId?: string }).userId;
+        if (userId && difference !== 0)
+          caps.apply(writes, userId, await caps.state(userId), -difference);
         let walletDelta = 0;
         const changed = new Map<string, { before: Lot; after: Lot }>();
 
