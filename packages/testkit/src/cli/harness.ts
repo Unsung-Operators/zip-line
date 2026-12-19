@@ -279,10 +279,14 @@ async function main() {
           },
         );
       } catch (error) {
-        const failedRuns = await handles.prisma.run.findMany({
-          where: { status: "failed" },
-          select: { id: true, error: true },
-        });
+        // The API connects as the runtime login, where an unscoped read returns nothing (and is
+        // logged as a missing tenant context), so the failure report reads as the system.
+        const failedRuns = await runAsSystem("e2e failure report of failed runs", () =>
+          handles.prisma.run.findMany({
+            where: { status: "failed" },
+            select: { id: true, error: true },
+          }),
+        );
         if (failedRuns.length) console.error("Failed agent runs:", failedRuns);
         throw error;
       }
