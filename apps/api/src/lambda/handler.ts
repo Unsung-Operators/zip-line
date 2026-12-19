@@ -1,5 +1,4 @@
-import { SERVICE_NAMES } from "@rakazo/logging";
-import { createRootLogger } from "@rakazo/logging/axiom";
+import { createServiceLogger, SERVICE_NAMES } from "@rakazo/logging";
 import { handle } from "hono/aws-lambda";
 import { createApp } from "../app.js";
 import { loadEnv } from "../env.js";
@@ -11,7 +10,7 @@ let cached: Promise<LambdaHandler> | undefined;
 /** Builds the app once per execution environment and logs how long the cold start took. */
 async function init(): Promise<LambdaHandler> {
   const started = Date.now();
-  const logger = await createRootLogger(SERVICE_NAMES.api);
+  const logger = createServiceLogger({ service: SERVICE_NAMES.api });
   const { app } = await createApp({ ...loadEnv(), logger });
   logger.info("api lambda cold start", { "lambda.init_ms": Date.now() - started });
   return handle(app);
