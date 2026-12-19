@@ -1,7 +1,15 @@
-# D7 credit ledger: go-live blockers
+# D7 credit ledger
 
-## DynamoDB: no `usage_cap_changed` audit event (go-live blocker)
+## DynamoDB: `usage_cap_changed` audit event
 
-On Postgres `setModelCreditCap` writes a `usage_cap_changed` row to `billing_audit_events` in the same transaction as the cap change, so every operator change of a per-user cap is on record.
+On Postgres `setModelCreditCap` writes a `usage_cap_changed` row to `billing_audit_events` in the same transaction as the cap change.
 
-With `CREDIT_LEDGER_MODE=dal` and `DB_BACKEND=dynamodb`, `CreditLedgerStore.setUserCap` writes no such event, because DynamoDB has no billing audit journal. Until it does (a journal or an equivalent audit store written in the cap transaction), cap changes there are unaudited, so this combination must not go live. The `model-credit-cap` CLI inherits the gap.
+On DynamoDB (`CREDIT_LEDGER_MODE=dal`, `DB_BACKEND=dynamodb`) `CreditLedgerStore.setUserCap` now does the same: the cap item update and an audit item are one `TransactWriteItems`, so a change never lands without its record, and a lost race (the committed counter moved) retries both.
+
+Key design (`credit-ledger-store.dynamodb.cap.ts`):
+
+- Audit item: `pk = SYS#CreditCapAudit#<userId>`, `sk = E#<createdMs, 15 digits>#<uuid>`. A forward query of the partition lists a user's cap changes oldest first.
+- Attributes: `kind = usage_cap_changed`, `userId`, `previousMicros` (null when none), `capMicros` (null when cleared), `by = operator`, `createdAt` (epoch ms).
+- A refused cap (negative or over $10,000) throws before any write, so it leaves no event.
+
+This closes the go-live blocker recorded in `docs/dal-inventory.md` for this combination. No secrets are involved.
