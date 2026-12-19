@@ -34,7 +34,7 @@ It does, in one transaction:
   - the source pointer `grant:<org>` (the usual unique pointer, so one grant per organization),
   - an owner claim item `SYS#CreditGrantOwner#<userId>` with `attribute_not_exists` (one grant per person, replacing the `modelCreditGrantedAt` column),
   - the entry, the lot and the account balance update, exactly as `receipt` and purchase grants do.
-  A retry with the same organization and owner reads the pointer and the owner claim and returns `already-granted`; a different organization for the same owner returns `owner-already-granted`.
+    A retry with the same organization and owner reads the pointer and the owner claim and returns `already-granted`; a different organization for the same owner returns `owner-already-granted`.
 - Debt repayment uses the same lot-sync step as purchases (#88), so no new mechanism.
 
 `already-granted` for "the owner it was given to" versus `ineligible` for "someone who took the organization over" maps to: the owner claim item stores the organization id, and the store compares it.
@@ -43,11 +43,11 @@ It does, in one transaction:
 
 Today's checks become a function `creditGrantEligibility(facts)` in `packages/adapters/src/billing`, fed by facts read through whatever backend serves them:
 
-| Fact | Postgres | DynamoDB |
-| --- | --- | --- |
-| billing status, `cancelAtPeriodEnd`, `creditAmountCents` | `billing_accounts` | the billing store, once one exists (see open questions) |
-| account `mode` is `byok` | `CreditWalletStore.get` | same store |
-| user is an owner of the organization | membership | `SpaceMembershipStore` / organization membership |
+| Fact                                                     | Postgres                | DynamoDB                                                |
+| -------------------------------------------------------- | ----------------------- | ------------------------------------------------------- |
+| billing status, `cancelAtPeriodEnd`, `creditAmountCents` | `billing_accounts`      | the billing store, once one exists (see open questions) |
+| account `mode` is `byok`                                 | `CreditWalletStore.get` | same store                                              |
+| user is an owner of the organization                     | membership              | `SpaceMembershipStore` / organization membership        |
 
 The lifecycle job already loads the recipient and checks the owner role (`recipient()`), so the owner check is not new work.
 
