@@ -17,6 +17,7 @@
   "dependencies": {
     "@aws-sdk/client-dynamodb": "3.1164.0",
     "@aws-sdk/lib-dynamodb": "3.1164.0",
+    "@better-auth/core": "1.7.30",
     "@rakazo/core": "workspace:*",
     "@rakazo/db": "workspace:*",
     "@rakazo/logging": "workspace:*"
