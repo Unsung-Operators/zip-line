@@ -1,7 +1,12 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import { ModelAccountError, routineWakeupJob } from "@rakazo/adapter-kit";
 import type { RunErrorKind } from "@rakazo/contracts";
-import { nextCronDateAcross, nextRoutineRunDateAcross, normalizeRunError } from "@rakazo/core";
+import {
+  nextCronDateAcross,
+  nextRoutineRunDateAcross,
+  normalizeRunError,
+  retry,
+} from "@rakazo/core";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { routineEditStore } from "./routine-stores.js";
@@ -176,17 +181,30 @@ async function updateScheduleInStore(
   run: RoutineRunRef & { spaceId: string },
   change: ScheduleChange,
 ): Promise<{ spaceId: string; nextRunAt?: Date } | null> {
-  for (let attempt = 0; attempt < STORE_SCHEDULE_TRIES; attempt++) {
-    const routine = await store.get(run.spaceId, run.routineId);
-    if (!routine || routine.userId !== run.userId) return null;
-    const data = change({ ...routine, crons: [...routine.crons] });
-    if (!data) return null;
-    const written = await store.update(run.spaceId, run.routineId, data, {
-      expect: { updatedAt: routine.updatedAt },
-    });
-    if (written) return { spaceId: run.spaceId, nextRunAt: data.nextRunAt };
+  return retry(
+    async () => {
+      const routine = await store.get(run.spaceId, run.routineId);
+      if (!routine || routine.userId !== run.userId) return null;
+      const data = change({ ...routine, crons: [...routine.crons] });
+      if (!data) return null;
+      const written = await store.update(run.spaceId, run.routineId, data, {
+        expect: { updatedAt: routine.updatedAt },
+      });
+      if (!written) throw new ScheduleRaceError();
+      return { spaceId: run.spaceId, nextRunAt: data.nextRunAt };
+    },
+    {
+      attempts: STORE_SCHEDULE_TRIES,
+      delayMs: 0,
+      retryable: (error) => error instanceof ScheduleRaceError,
+    },
+  );
+}
+
+class ScheduleRaceError extends Error {
+  constructor() {
+    super("the routine's schedule kept changing under the write");
   }
-  throw new Error("the routine's schedule kept changing under the write");
 }
 
 type ScheduleChange = (

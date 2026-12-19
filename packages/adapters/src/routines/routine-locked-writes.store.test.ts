@@ -4,8 +4,6 @@ import { backOffRoutineAfterAccountError, clearRoutineBackoff } from "./routine-
 import { pauseRoutineAfterRepeatedFailures } from "./routine-failure-pause.js";
 import { useRoutineStores } from "./routine-stores.js";
 
-vi.mock("./routine-thread.js", () => ({ routineHomeThreadId: vi.fn(async () => null) }));
-
 afterEach(() => useRoutineStores(undefined));
 
 const NOW = new Date("2026-03-02T09:00:30.000Z");
@@ -117,6 +115,7 @@ describe("routine schedule writes on the RoutineStore", () => {
     const prisma = {
       run: { findMany: vi.fn(async () => failures) },
       routine: { findUnique: vi.fn() },
+      bot: { findFirst: vi.fn(async () => null) },
     } as unknown as PrismaClient;
     useRoutineStores({ routines: store as never });
     const d = {
