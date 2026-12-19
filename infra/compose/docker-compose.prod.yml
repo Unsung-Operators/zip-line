@@ -593,6 +593,7 @@ services:
       replicas: ${RAKAZO_API_REPLICAS:-1}
     environment:
       <<: *app-environment
+      LAMBDA_RUN_SIZES:
       ACCOUNT_ORG_BOT_MODE:
       CREDIT_WALLET_MODE:
       CREDIT_LEDGER_MODE:
