@@ -81,6 +81,15 @@ export class CreditLedgerFragmentedError extends Error {
   }
 }
 
+/** A user's operator-set cap on hosted model credits, in micro-dollars (null: no cap). */
+export type UserCapStatus = {
+  capMicros: number | null;
+  /** What the user's attributed calls cost, holds included. */
+  committedMicros: number;
+  /** Null without a cap, else never below 0. */
+  remainingMicros: number | null;
+};
+
 export interface CreditLedgerStore {
   /** Holds `amountMicros` from the lots that expire first. The same `callId` returns the same id. */
   reserve(input: {
@@ -99,6 +108,13 @@ export interface CreditLedgerStore {
     costMicros: number | null,
     options?: { reconcile?: boolean; now?: Date },
   ): Promise<void>;
+  /**
+   * Sets (or, with null, removes) the cap on what one user's calls may commit across every
+   * organization; the reserve of a capped user fails with `MODEL_CREDIT_CAP_REACHED_ERROR` once
+   * it would pass the cap. Operator control; returns the new status.
+   */
+  setUserCap(userId: string, capMicros: number | null): Promise<UserCapStatus>;
+  userCapStatus(userId: string): Promise<UserCapStatus>;
   /** A purchase or grant. Idempotent on `source`; returns the lot id. */
   addLot(input: {
     organizationId: string;

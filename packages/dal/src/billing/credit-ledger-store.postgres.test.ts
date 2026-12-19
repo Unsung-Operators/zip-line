@@ -8,12 +8,16 @@ const databaseUrl = process.env.DATABASE_URL;
 const enabled = Boolean(process.env.VERIFY_DATABASE && databaseUrl);
 let db: ReturnType<typeof createDb> | undefined;
 const created: string[] = [];
+const createdUsers: string[] = [];
 
 afterAll(async () => {
   if (!db) return;
   const { prisma } = db;
   await runAsSystem("remove credit ledger fixtures", () =>
     asSystem(prisma).organization.deleteMany({ where: { id: { in: created } } }),
+  );
+  await runAsSystem("remove credit ledger user fixtures", () =>
+    asSystem(prisma).user.deleteMany({ where: { id: { in: createdUsers } } }),
   );
   await prisma.$disconnect();
   await db.pool.end();
@@ -47,6 +51,8 @@ describeCreditLedgerContract(
         getEntry: (id) => system(() => inner.getEntry(id)),
         listEntries: (org, options) => system(() => inner.listEntries(org, options)),
         listLots: (org) => system(() => inner.listLots(org)),
+        setUserCap: (userId, cap) => system(() => inner.setUserCap(userId, cap)),
+        userCapStatus: (userId) => system(() => inner.userCapStatus(userId)),
         getEntryByCall: (callId) => system(() => inner.getEntryByCall(callId)),
         lotOfSource: (org, source) => system(() => inner.lotOfSource(org, source)),
         recordReceipt: (id, usage, request) =>
@@ -54,6 +60,16 @@ describeCreditLedgerContract(
         setProviderRequestId: (id, request) =>
           system(() => inner.setProviderRequestId(id, request)),
         setReconciliation: (id, update) => system(() => inner.setReconciliation(id, update)),
+      },
+      newUser: async () => {
+        const id = randomUUID();
+        createdUsers.push(id);
+        await system(() =>
+          prisma.user.create({
+            data: { id, name: "Ledger fixture", email: `${id}@example.test` },
+          }),
+        );
+        return id;
       },
       newOrganization: async () => {
         const id = `ledger-contract-${randomUUID()}`;

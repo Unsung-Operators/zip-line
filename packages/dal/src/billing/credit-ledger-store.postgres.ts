@@ -6,8 +6,10 @@ import {
   creditAccount,
   expireModelCredits,
   finishCreditPurchaseRead,
+  modelCreditCapStatus,
   reconcileCreditPurchase,
   reserveModelCreditMicros,
+  setModelCreditCap,
   settleModelCreditMicrosTx,
 } from "@rakazo/db";
 import type {
@@ -15,6 +17,7 @@ import type {
   CreditEntryAttribution,
   CreditLedgerStore,
   CreditLot,
+  UserCapStatus,
 } from "./credit-ledger-store.js";
 import { CreditsExhaustedError } from "./credit-ledger-store.js";
 
@@ -90,6 +93,16 @@ const positive = (value: number, label: string) => {
   return BigInt(value);
 };
 
+const capStatus = (status: {
+  capMicros: bigint | null;
+  committedMicros: bigint;
+  remainingMicros: bigint | null;
+}): UserCapStatus => ({
+  capMicros: status.capMicros === null ? null : Number(status.capMicros),
+  committedMicros: Number(status.committedMicros),
+  remainingMicros: status.remainingMicros === null ? null : Number(status.remainingMicros),
+});
+
 /**
  * Today's behaviour behind the interface: `model_credit_entries`, `model_credit_lots` and the
  * account row, moved by the code in `packages/db/src/billing` (account lock, lot allocation,
@@ -98,6 +111,17 @@ const positive = (value: number, label: string) => {
 export function createPostgresCreditLedgerStore(prisma: Db): CreditLedgerStore {
   return {
     journalled: true,
+
+    // The cap lives on the user row and is enforced inside `reserve`, under the user's lock.
+    async setUserCap(userId, capMicros) {
+      return capStatus(
+        await setModelCreditCap(prisma, userId, capMicros === null ? null : BigInt(capMicros)),
+      );
+    },
+
+    async userCapStatus(userId) {
+      return capStatus(await modelCreditCapStatus(prisma, userId));
+    },
 
     async reserve({ organizationId, amountMicros, callId, attribution, now }) {
       // Callers ensure the wallet first; an organization with none is just an empty one.
