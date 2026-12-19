@@ -60,7 +60,7 @@ function toEvent(item: Item): ProductEvent {
   } as ProductEvent;
 }
 
-export type DynamoThreadEventsDeps = {
+type DynamoThreadEventsDeps = {
   readonly handle: DynamoHandle;
   readonly messages: MessageStore;
   readonly runs: RunRecordStore;
@@ -224,11 +224,11 @@ export function createDynamoThreadEvents(deps: DynamoThreadEventsDeps): ThreadEv
     const page = await handle.doc.send(
       new QueryCommand({
         TableName: handle.table,
-        KeyConditionExpression: "pk = :pk AND sk > :after AND begins_with(sk, :evt)",
+        KeyConditionExpression: "pk = :pk AND sk BETWEEN :from AND :to",
         ExpressionAttributeValues: {
           ":pk": tenantKey(spaceId, "Thread", threadId),
-          ":after": eventSk(cursor),
-          ":evt": "Evt#",
+          ":from": eventSk(Math.max(cursor + 1, 0)),
+          ":to": eventSk(9_999_999_999),
         },
         ConsistentRead: true,
         Limit: limit,
