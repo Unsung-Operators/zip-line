@@ -146,6 +146,8 @@ export interface AuthEnv {
   androidAppCertFingerprints?: string[];
   email?: TransactionalEmailProvider;
   logger?: BetterAuthOptions["logger"];
+  /** Where the library keeps its rows. Unset keeps the Prisma adapter on PostgreSQL. */
+  database?: BetterAuthOptions["database"];
   onEmailError?: (error: unknown) => void;
   beforeDeleteUser?: (userId: string) => Promise<void>;
   /** Runs once the account is gone. */
@@ -388,7 +390,7 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
           }
         : {}),
     },
-    database: prismaAdapter(prisma, { provider: "postgresql" }),
+    database: env.database ?? prismaAdapter(prisma, { provider: "postgresql" }),
     emailAndPassword: {
       enabled: env.passwordAuth !== false,
       // Signup policy is mutable deployment state, so the request hook below

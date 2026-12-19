@@ -7,6 +7,9 @@ import type { Hono } from "hono";
 import type { BillingService } from "../billing/billing.js";
 import type { AppEnv } from "../env.js";
 import { nativePasskeys } from "../http/app-association.js";
+
+export { authDatabase } from "./auth-database.js";
+
 import { mountFirstAccount } from "./first-account.js";
 import { cacheFirstAccountAvailability, firstAccountAvailable } from "./first-account-link.js";
 

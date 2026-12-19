@@ -35,3 +35,8 @@ the first area on the critical path, ahead of D1 and D2.
 The API and executor functions already get the DynamoDB table name and `DB_BACKEND` is set through
 the stack's environment secret (see `docs/deploy-s1-s4.md`). Once D1 to D4 are converted the secret
 needs no `DATABASE_URL`; until then the serverless stack cannot run without a Postgres.
+
+## D4 progress
+
+- Part 1 (this note: `docs/dal/d4-accounts.md`): the sign-in library's rows on DynamoDB behind
+  `AUTH_STORE_MODE=dal`.
