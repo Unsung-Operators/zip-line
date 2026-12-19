@@ -173,3 +173,17 @@ test("ZIPLINE_RECONCILER_TICK_MINUTES sets the tick interval and rejects values 
   );
   assert.throws(() => template({ ZIPLINE_RECONCILER_TICK_MINUTES: "9" }), /1 to 5/);
 });
+
+test("the HTTP API has no CORS unless ZIPLINE_CORS_ORIGINS is set", () => {
+  const none = template().template;
+  assert.equal(
+    Object.values(none.findResources("AWS::ApiGatewayV2::Api")).some(
+      (r) => (r.Properties as Record<string, unknown>).CorsConfiguration !== undefined,
+    ),
+    false,
+  );
+  const withCors = template({ ZIPLINE_CORS_ORIGINS: "https://app.example.com" }).template;
+  withCors.hasResourceProperties("AWS::ApiGatewayV2::Api", {
+    CorsConfiguration: { AllowCredentials: true, AllowOrigins: ["https://app.example.com"] },
+  });
+});

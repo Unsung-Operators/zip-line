@@ -10,6 +10,8 @@ export interface ZiplineConfig {
   webHosting: "docker" | "s3";
   /** Minutes between `reconciler.tick` messages (RECONCILER_MODE=scheduled); 1-5, default 5. */
   reconcilerTickMinutes: number;
+  /** Browser origins the HTTP API allows with credentials (ZIPLINE_CORS_ORIGINS, comma-separated); empty adds no CORS. */
+  corsOrigins: string[];
 }
 
 export const DEFAULT_ACCOUNT = "840854325365";
@@ -28,6 +30,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ZiplineConfig 
     logRetentionDays: Number(env.ZIPLINE_LOG_RETENTION_DAYS ?? 14) || 14,
     webHosting: readWebHosting(env.ZIPLINE_WEB_HOSTING),
     reconcilerTickMinutes: readTickMinutes(env.ZIPLINE_RECONCILER_TICK_MINUTES),
+    corsOrigins: (env.ZIPLINE_CORS_ORIGINS ?? "")
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean),
   };
 }
 
