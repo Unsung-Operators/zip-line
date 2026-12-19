@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { childSortKey, tenantKey } from "../dynamodb/keys.js";
-import type { RoutinePatch, RoutineRecord, RoutineScope, RoutineStore } from "./routine-store.js";
+import type {
+  RoutinePatch,
+  RoutineRecord,
+  RoutineScope,
+  RoutineStore,
+  RoutineUpdateOptions,
+} from "./routine-store.js";
 import { routineFromNew } from "./routine-store.js";
 
 /**
@@ -128,6 +134,17 @@ function decodeCursor(cursor: string): Record<string, unknown> {
   throw new Error("Invalid routine due cursor.");
 }
 
+const sameValue = (a: unknown, b: unknown) =>
+  a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b;
+
+/** Whether the routine still matches every field of a write's `expect`. */
+function holds(record: RoutineRecord, expect: RoutineUpdateOptions["expect"]): boolean {
+  if (!expect) return true;
+  return (Object.keys(expect) as Array<keyof typeof expect>).every(
+    (key) => expect[key] === undefined || sameValue(record[key], expect[key]),
+  );
+}
+
 export function createDynamoRoutineStore(
   handle: DynamoHandle,
   options: { readonly pausedSpaces?: PausedSpaces } = {},
@@ -211,13 +228,26 @@ export function createDynamoRoutineStore(
       return record;
     },
 
-    async update(spaceId, id, patch: RoutinePatch) {
+    async update(spaceId, id, patch: RoutinePatch, options: RoutineUpdateOptions = {}) {
+      // No transaction lock here: the write is one item, conditioned on the version that was read.
+      // What `requireActiveBot` guards lives in another entity; callers check the bot first.
+      let guarded = false;
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const existing = await read(spaceId, id);
         if (!existing) return undefined;
         const current = toRecord(existing);
+        if (!holds(current, options.expect)) return undefined;
+        if (!guarded) {
+          await options.beforeWrite?.();
+          guarded = true;
+        }
         const now = new Date(Math.max(Date.now(), current.updatedAt.getTime()));
-        const next: RoutineRecord = { ...current, ...patch, updatedAt: now };
+        const next: RoutineRecord = {
+          ...current,
+          ...(options.resetComputerPromptHash ? { computerPromptHash: null } : {}),
+          ...patch,
+          updatedAt: now,
+        };
         if (await write(toItem(next, Number(existing.v) + 1), Number(existing.v))) return next;
       }
       throw new Error(`Routine ${id} kept changing; gave up updating it.`);

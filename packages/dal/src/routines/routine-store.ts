@@ -72,13 +72,46 @@ export type DueQuery = {
   readonly excludePausedSpaces?: boolean;
 };
 
+/**
+ * What a routine write may be conditioned on and how it is guarded. A write whose condition does
+ * not hold changes nothing and returns undefined, like a missing routine: the caller reads again
+ * to tell a conflict from a routine that is gone.
+ */
+export type RoutineUpdateOptions = {
+  /** The write applies only while these still hold (an optimistic fence on a snapshot read). */
+  readonly expect?: Partial<
+    Pick<
+      RoutineRecord,
+      "updatedAt" | "modelProvider" | "modelId" | "thinkingLevel" | "nextRunAt" | "active"
+    >
+  >;
+  /** Applies only while the routine's bot is not archived. Backends without that join ignore it. */
+  readonly requireActiveBot?: boolean;
+  /**
+   * The write approves the routine's prompt for the owner's computer afresh: the stored approval
+   * is cleared first, so one left by an unchanged prompt does not survive it. Postgres does both
+   * in one transaction holding the owner's computer-approval lock (the lock a device change
+   * takes); `beforeWrite` runs under that lock, and what it throws leaves the routine unchanged.
+   */
+  readonly resetComputerPromptHash?: boolean;
+  readonly beforeWrite?: () => Promise<void>;
+};
+
 export interface RoutineStore {
   get(spaceId: string, id: string): Promise<RoutineRecord | undefined>;
   /** Routines of the scope, oldest first (ties by id). */
   list(scope: RoutineScope): Promise<RoutineRecord[]>;
   create(input: NewRoutine): Promise<RoutineRecord>;
-  /** Applies the patch and bumps `updatedAt`; undefined when the Space has no such routine. */
-  update(spaceId: string, id: string, patch: RoutinePatch): Promise<RoutineRecord | undefined>;
+  /**
+   * Applies the patch and bumps `updatedAt`; undefined when the Space has no such routine or an
+   * option's condition does not hold.
+   */
+  update(
+    spaceId: string,
+    id: string,
+    patch: RoutinePatch,
+    options?: RoutineUpdateOptions,
+  ): Promise<RoutineRecord | undefined>;
   /** Deletes the routine and returns what was deleted; undefined when the Space has none. */
   remove(spaceId: string, id: string): Promise<RoutineRecord | undefined>;
   /**

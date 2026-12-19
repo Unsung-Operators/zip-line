@@ -1,6 +1,11 @@
 import type { Db, Prisma } from "@rakazo/db";
 import { Prisma as PrismaRuntime, runAsSystem } from "@rakazo/db";
-import type { RoutinePatch, RoutineRecord, RoutineStore } from "./routine-store.js";
+import type {
+  RoutinePatch,
+  RoutineRecord,
+  RoutineStore,
+  RoutineUpdateOptions,
+} from "./routine-store.js";
 
 type Row = NonNullable<Awaited<ReturnType<Db["routine"]["findFirst"]>>>;
 
@@ -38,7 +43,9 @@ function data(patch: RoutinePatch): Prisma.RoutineUncheckedUpdateManyInput {
 }
 
 /** Today's behaviour behind the interface: the `routines` table, read and written as the system with the Space in every where. */
-export function createPostgresRoutineStore(prisma: Pick<Db, "routine">): RoutineStore {
+export function createPostgresRoutineStore(
+  prisma: Pick<Db, "routine" | "$transaction">,
+): RoutineStore {
   const system = <T>(purpose: string, work: () => Promise<T>) => runAsSystem(purpose, work);
   return {
     get(spaceId, id) {
@@ -80,14 +87,49 @@ export function createPostgresRoutineStore(prisma: Pick<Db, "routine">): Routine
         return toRecord(row);
       });
     },
-    update(spaceId, id, patch) {
+    update(spaceId, id, patch, options: RoutineUpdateOptions = {}) {
       return system("update a routine", async () => {
+        const { expect } = options;
         // The Space is part of the write, so the routine cannot change hands between a read and it.
-        const [row] = await prisma.routine.updateManyAndReturn({
-          where: { id, spaceId },
-          data: data(patch),
+        const write = async (client: Pick<Db, "routine">) => {
+          const [row] = await client.routine.updateManyAndReturn({
+            where: {
+              id,
+              spaceId,
+              ...(options.requireActiveBot ? { bot: { archivedAt: null } } : {}),
+              ...(expect?.updatedAt === undefined ? {} : { updatedAt: expect.updatedAt }),
+              ...(expect?.modelProvider === undefined
+                ? {}
+                : { modelProvider: expect.modelProvider }),
+              ...(expect?.modelId === undefined ? {} : { modelId: expect.modelId }),
+              ...(expect?.thinkingLevel === undefined
+                ? {}
+                : { thinkingLevel: expect.thinkingLevel }),
+              ...(expect?.nextRunAt === undefined ? {} : { nextRunAt: expect.nextRunAt }),
+              ...(expect?.active === undefined ? {} : { active: expect.active }),
+            },
+            data: data(patch),
+          });
+          return row ? toRecord(row) : undefined;
+        };
+        if (!options.resetComputerPromptHash) {
+          await options.beforeWrite?.();
+          return write(prisma);
+        }
+        return prisma.$transaction(async (tx) => {
+          const owner = await tx.routine.findFirst({
+            where: { id, spaceId },
+            select: { userId: true },
+          });
+          if (!owner) return undefined;
+          // The lock a device change takes: it lands before the check below or clears the approval after.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('routine_computer'), hashtext(${owner.userId}))`;
+          await options.beforeWrite?.();
+          // The table's trigger clears an approval left unchanged by a rename; this write approves
+          // the routine afresh, so it starts from none.
+          await tx.$executeRaw`UPDATE "routines" SET "computerPromptHash" = NULL WHERE "id" = ${id} AND "spaceId" = ${spaceId}`;
+          return write(tx);
         });
-        return row ? toRecord(row) : undefined;
       });
     },
     remove(spaceId, id) {

@@ -358,6 +358,105 @@ export function describeRoutineContract(
         },
       ));
 
+    it("updates only while the expected snapshot still holds", () =>
+      withRoutines(async ({ store, spaceId, botId, userId }) => {
+        const created = await store.create({
+          spaceId,
+          botId,
+          userId,
+          name: "fence",
+          prompt: "p",
+          active: true,
+          nextRunAt: at("2008-01-01T00:00:00.000Z"),
+        });
+        // A stale snapshot loses and changes nothing.
+        expect(
+          await store.update(
+            spaceId,
+            created.id,
+            { name: "stale" },
+            { expect: { updatedAt: at("2000-01-01T00:00:00.000Z") } },
+          ),
+        ).toBeUndefined();
+        expect(
+          await store.update(spaceId, created.id, { name: "stale" }, { expect: { active: false } }),
+        ).toBeUndefined();
+        expect(
+          await store.update(
+            spaceId,
+            created.id,
+            { name: "stale" },
+            { expect: { nextRunAt: null } },
+          ),
+        ).toBeUndefined();
+        expect((await store.get(spaceId, created.id))?.name).toBe("fence");
+        // The current snapshot wins, and only one of two writers holding it does.
+        const snapshot = {
+          updatedAt: created.updatedAt,
+          nextRunAt: created.nextRunAt,
+          active: created.active,
+        };
+        const results = await Promise.all(
+          ["a", "b"].map((name) =>
+            store.update(spaceId, created.id, { name }, { expect: snapshot }),
+          ),
+        );
+        expect(results.filter(Boolean)).toHaveLength(1);
+        expect(["a", "b"]).toContain((await store.get(spaceId, created.id))?.name);
+      }));
+
+    it("clears the computer approval first when the write approves afresh", () =>
+      withRoutines(async ({ store, spaceId, botId, userId }) => {
+        const created = await store.create({
+          spaceId,
+          botId,
+          userId,
+          name: "approve",
+          prompt: "p",
+          computerPromptHash: "old",
+        });
+        const seen: string[] = [];
+        const updated = await store.update(
+          spaceId,
+          created.id,
+          { computerPromptHash: "new" },
+          {
+            resetComputerPromptHash: true,
+            beforeWrite: async () => {
+              seen.push("checked");
+            },
+          },
+        );
+        expect(updated?.computerPromptHash).toBe("new");
+        expect(seen).toEqual(["checked"]);
+        // A failed check leaves the routine, and its approval, as they were.
+        await expect(
+          store.update(
+            spaceId,
+            created.id,
+            { name: "no", computerPromptHash: "newer" },
+            {
+              resetComputerPromptHash: true,
+              beforeWrite: async () => {
+                throw new Error("not paired");
+              },
+            },
+          ),
+        ).rejects.toThrow("not paired");
+        const after = await store.get(spaceId, created.id);
+        expect(after?.name).toBe("approve");
+        expect(after?.computerPromptHash).toBe("new");
+        // Another Space cannot do it.
+        expect(
+          await store.update(
+            "someone-elses-space",
+            created.id,
+            { name: "x" },
+            { resetComputerPromptHash: true },
+          ),
+        ).toBeUndefined();
+      }));
+
     it("advances a due routine once; a second firing of the same run loses", () =>
       withRoutines(async ({ store, spaceId, botId, userId }) => {
         const due = at("2001-03-01T09:00:00.000Z");
