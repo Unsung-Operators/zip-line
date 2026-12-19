@@ -41,6 +41,27 @@ export function createPostgresRunLeaseStore(prisma: Prisma): RunLeaseStore {
         wakeAt: row.wakeAt,
       };
     },
+    async getOutcome(ref) {
+      const row = await prisma.run.findFirst({
+        where: where(ref),
+        select: { status: true, error: true, leaseExpiresAt: true },
+      });
+      return row ?? undefined;
+    },
+    async cancel(ref, options) {
+      const result = await prisma.run.updateMany({
+        where: { ...where(ref), status: { in: ["queued", "leased", "running"] } },
+        data: {
+          status: "cancelled",
+          error: options?.error ?? null,
+          leaseOwner: null,
+          leaseExpiresAt: null,
+          wakeAt: null,
+          completedAt: new Date(),
+        },
+      });
+      return result.count === 1;
+    },
     async claim(ref, { workerId, now, leaseMs }) {
       const claimed = await prisma.run.updateMany({
         where: {
