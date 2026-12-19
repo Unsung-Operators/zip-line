@@ -1,11 +1,45 @@
 import type { AgentRuntimeEvent, UsageOperationKind } from "@rakazo/adapter-kit";
 import { withTransactionRetry } from "../database/transaction-retry.js";
-import type { PrismaClient } from "../generated/prisma/client.js";
+import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import {
   hasFinalModelCost,
+  MICROS_PER_DOLLAR,
   RECONCILED_ESTIMATE_COST_SOURCE,
   settleModelCreditsTx,
 } from "./model-credits.js";
+
+/**
+ * The credit ledger of a deployment that runs it on the DAL (`CREDIT_LEDGER_MODE=dal`): what usage
+ * settlement needs from `CreditLedgerStore`, which satisfies it structurally.
+ */
+interface UsageCreditLedger {
+  getEntryByCall(callId: string): Promise<{
+    id: string;
+    pending: boolean;
+    reconciliationState: string | null;
+    attribution: { userId?: string; spaceId?: string; provider?: string; model?: string };
+  } | null>;
+  settle(
+    reservationId: string,
+    costMicros: number | null,
+    options?: { reconcile?: boolean },
+  ): Promise<void>;
+  setReconciliation(
+    entryId: string,
+    update: {
+      state: "pending" | "complete";
+      nextReconcileAt?: Date | null;
+      providerRequestId?: string | null;
+    },
+  ): Promise<void>;
+}
+
+let creditLedger: UsageCreditLedger | undefined;
+
+/** Routes settlement of credit-funded calls to the DAL ledger; undefined restores Prisma. */
+export function useUsageCreditLedger(ledger: UsageCreditLedger | undefined) {
+  creditLedger = ledger;
+}
 
 type UsageEvent = Extract<AgentRuntimeEvent, { type: "usage" }>;
 export interface UsageAttribution {
@@ -59,7 +93,7 @@ export async function recordUsage(
     operationKind: attribution.operationKind ?? event.operationKind ?? "answer",
     agentId: event.agentId ?? null,
   };
-  return withTransactionRetry(() =>
+  const settleLater = await withTransactionRetry(() =>
     prisma.$transaction(async (tx) => {
       await tx.usageRecord.createMany({ data: [data], skipDuplicates: true });
       if (attribution.fundingSource === "operator") {
@@ -75,9 +109,8 @@ export async function recordUsage(
           });
         return;
       }
-      const entry = event.callId
-        ? await tx.modelCreditEntry.findUnique({ where: { callId: event.callId } })
-        : null;
+      const ledger = creditLedger;
+      const entry = event.callId ? await creditEntry(tx, ledger, event.callId) : null;
       if (!entry) return;
       if (
         entry.userId !== attribution.userId ||
@@ -119,8 +152,28 @@ export async function recordUsage(
           data: observation,
         });
       }
-      await settleModelCreditsTx(tx, entry.id, usage.costUsd, reconcile || correctsEstimate);
       const complete = correctsEstimate || hasFinalModelCost(usage);
+      if (ledger) {
+        // The ledger is not in this transaction (it may not be in this database): it settles once
+        // the usage is stored, and a failure leaves the entry pending for the reconciler to redo.
+        const costUsd = usage.costUsd;
+        const providerRequestId = usage.providerRequestId;
+        const reconcileEntry = reconcile || correctsEstimate;
+        return async () => {
+          if (costUsd !== null) {
+            if (!Number.isFinite(costUsd) || costUsd < 0) throw new Error("Invalid model cost");
+            await ledger.settle(entry.id, Math.ceil(costUsd * MICROS_PER_DOLLAR), {
+              reconcile: reconcileEntry,
+            });
+          }
+          await ledger.setReconciliation(entry.id, {
+            state: complete ? "complete" : "pending",
+            ...(providerRequestId ? { providerRequestId } : {}),
+            ...(complete ? { nextReconcileAt: null } : {}),
+          });
+        };
+      }
+      await settleModelCreditsTx(tx, entry.id, usage.costUsd, reconcile || correctsEstimate);
       await tx.modelCreditEntry.update({
         where: { id: entry.id },
         data: {
@@ -131,4 +184,33 @@ export async function recordUsage(
       });
     }),
   );
+  await settleLater?.();
+}
+
+type CreditEntryScope = {
+  id: string;
+  pending: boolean;
+  reconciliationState: string | null;
+  userId?: string | null;
+  spaceId?: string | null;
+  provider?: string | null;
+  model?: string | null;
+};
+
+/** The credit reservation of a call, from the DAL ledger when it holds them, else from Prisma. */
+async function creditEntry(
+  tx: Prisma.TransactionClient,
+  ledger: UsageCreditLedger | undefined,
+  callId: string,
+): Promise<CreditEntryScope | null> {
+  if (!ledger) return tx.modelCreditEntry.findUnique({ where: { callId } });
+  const entry = await ledger.getEntryByCall(callId);
+  return entry
+    ? {
+        id: entry.id,
+        pending: entry.pending,
+        reconciliationState: entry.reconciliationState,
+        ...entry.attribution,
+      }
+    : null;
 }

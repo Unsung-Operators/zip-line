@@ -1,4 +1,5 @@
 import type { AgentRuntimeEvent, AgentUsage, ModelUsageLookup } from "@rakazo/adapter-kit";
+import { createPostgresCreditLedgerStore, createPostgresCreditWalletStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import {
   asSystem,
@@ -11,6 +12,7 @@ import {
 } from "@rakazo/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { offeringUsage } from "../../model-credits/offerings.js";
+import { recordCreditReceipt, useCreditStores } from "./credit-calls.js";
 import { createModelCreditReconciler } from "./model-credit-reconciler.js";
 
 const dbTests = process.env.VERIFY_DATABASE && process.env.DATABASE_URL ? describe : describe.skip;
@@ -22,6 +24,7 @@ dbTests("durable model credit audit", () => {
     prisma = asSystem(db.prisma);
   });
   afterEach(async () => {
+    useCreditStores(undefined);
     for (const f of fixtures.splice(0)) {
       await prisma.organization.deleteMany({ where: { id: f.organizationId } });
       await prisma.user.deleteMany({ where: { id: f.userId } });
@@ -92,6 +95,27 @@ dbTests("durable model credit audit", () => {
     expect(events.filter((e) => e.kind === "reservation")).toHaveLength(1);
     expect(events.filter((e) => e.kind === "settlement")).toHaveLength(1);
     expect(events.some((e) => e.kind === "usage")).toBe(true);
+  });
+  it("settles through the DAL stores to the same result (CREDIT_LEDGER_MODE=dal)", async () => {
+    const f = await fixture();
+    useCreditStores({
+      ledger: createPostgresCreditLedgerStore(prisma),
+      wallet: createPostgresCreditWalletStore(prisma),
+    });
+    await recordCreditReceipt(prisma, f.callId, f.usage);
+    await Promise.all([recordUsage(prisma, f.event, f), recordUsage(prisma, f.event, f)]);
+    expect(await prisma.usageRecord.count({ where: { callId: f.callId } })).toBe(1);
+    expect((await creditAccount(prisma, f.organizationId)).balanceMicros).toBe(9_750_000n);
+    expect(await prisma.modelCreditEntry.findUnique({ where: { callId: f.callId } })).toMatchObject(
+      {
+        pending: false,
+        reconciliationState: "complete",
+        providerRequestId: f.usage.providerRequestId,
+      },
+    );
+    await expect(recordUsage(prisma, f.event, { ...f, userId: "wrong-user" })).rejects.toThrow(
+      "attribution",
+    );
   });
   it("rolls back usage and journal inserts when attribution does not match", async () => {
     const f = await fixture();

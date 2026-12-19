@@ -65,6 +65,14 @@ export function createPostgresCreditWalletStore(prisma: Db): CreditWalletStore {
         data: { pendingCreditCheckout: true },
       });
     },
+    async claimGrantSpent(organizationId) {
+      await ensure(organizationId);
+      const claimed = await prisma.modelCreditAccount.updateMany({
+        where: { organizationId, grantSpentAt: null },
+        data: { grantSpentAt: new Date() },
+      });
+      return claimed.count === 1;
+    },
     async activateFunded(organizationId, { afterPurchase }) {
       await ensure(organizationId);
       const funded = { organizationId, balanceMicros: { gt: 0n } };

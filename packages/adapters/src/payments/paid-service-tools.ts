@@ -7,14 +7,10 @@ import type {
   PaidServiceProvider,
 } from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
-import {
-  organizationForMember,
-  recordModelCreditReceipt,
-  recordUsage,
-  reserveModelCredits,
-} from "@rakazo/db";
+import { organizationForMember, recordUsage } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { z } from "zod";
+import { recordCreditReceipt, reserveCredit } from "../models/credits/credit-calls.js";
 
 /** Hosted calls are billed at the provider's cost plus this share. */
 export const PAID_SERVICE_MARKUP = 1.2;
@@ -148,7 +144,7 @@ export async function serviceCallFromTool(
   let reservationId: string | undefined;
   if (membership) {
     try {
-      reservationId = await reserveModelCredits(deps.prisma, membership.organizationId, maxUsd, {
+      reservationId = await reserveCredit(deps.prisma, membership.organizationId, maxUsd, {
         callId,
         userId: scope.userId,
         spaceId: scope.spaceId,
@@ -202,7 +198,7 @@ export async function serviceCallFromTool(
     };
     if (reservationId) {
       try {
-        await recordModelCreditReceipt(deps.prisma, reservationId, usage);
+        await recordCreditReceipt(deps.prisma, reservationId, usage);
       } catch (error) {
         getLogger().error("paid_services.receipt_unrecorded", {
           service: service.id,

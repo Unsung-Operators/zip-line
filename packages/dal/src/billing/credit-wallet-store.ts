@@ -44,6 +44,11 @@ export interface CreditWalletStore {
     organizationId: string,
     options: { afterPurchase: boolean },
   ): Promise<{ firstActivation: boolean }>;
+  /**
+   * Records, once, that a model call first spent the organization's grant. True for exactly the
+   * caller that recorded it; the caller checks that the grant was drawn on.
+   */
+  claimGrantSpent(organizationId: string): Promise<boolean>;
 }
 
 export const CREDIT_WALLET_STORE = defineStore<CreditWalletStore>("CreditWalletStore");

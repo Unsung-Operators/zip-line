@@ -36,6 +36,13 @@ describeCreditLedgerContract(
         getEntry: (id) => system(() => inner.getEntry(id)),
         listEntries: (org, options) => system(() => inner.listEntries(org, options)),
         listLots: (org) => system(() => inner.listLots(org)),
+        getEntryByCall: (callId) => system(() => inner.getEntryByCall(callId)),
+        lotOfSource: (org, source) => system(() => inner.lotOfSource(org, source)),
+        recordReceipt: (id, usage, request) =>
+          system(() => inner.recordReceipt(id, usage, request)),
+        setProviderRequestId: (id, request) =>
+          system(() => inner.setProviderRequestId(id, request)),
+        setReconciliation: (id, update) => system(() => inner.setReconciliation(id, update)),
       },
       newOrganization: async () => {
         const id = `ledger-contract-${randomUUID()}`;

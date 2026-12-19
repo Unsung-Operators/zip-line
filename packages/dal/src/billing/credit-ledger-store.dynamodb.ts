@@ -102,7 +102,14 @@ function toEntry(item: Item): CreditEntry {
     amountMicros: num(item.amountMicros),
     pending: item.pending === true,
     callId: typeof item.callId === "string" ? item.callId : null,
-    attribution: (item.attribution ?? {}) as CreditEntryAttribution,
+    attribution: {
+      ...((item.attribution ?? {}) as CreditEntryAttribution),
+      // A receipt replaces the funding snapshot the reservation held, as the Postgres column does.
+      ...(item.usage === undefined ? {} : { usage: item.usage }),
+    },
+    providerRequestId: typeof item.providerRequestId === "string" ? item.providerRequestId : null,
+    reconciliationState:
+      typeof item.reconciliationState === "string" ? item.reconciliationState : null,
     createdAt: new Date(num(item.createdAt)),
   };
 }
@@ -214,6 +221,52 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
 
   const backoff = (attempt: number) =>
     new Promise((resolve) => setTimeout(resolve, Math.random() * 15 * (attempt + 1)));
+
+  /**
+   * Bookkeeping fields of an entry. Bumps `v`, so a settlement that read the entry earlier
+   * re-reads instead of writing over it. A condition that does not hold changes nothing.
+   */
+  async function annotate(
+    entryId: string,
+    change: { set: Item; remove?: string[]; when?: "pending" | "no-request-id" },
+  ): Promise<void> {
+    const parsed = parseEntryId(entryId);
+    if (!parsed) return;
+    const { UpdateCommand } = await import("@aws-sdk/lib-dynamodb");
+    const fields = Object.keys(change.set);
+    const names: Record<string, string> = { "#v": "v" };
+    const values: Item = { ":one": 1 };
+    const assignments = fields.map((field, index) => {
+      names[`#f${index}`] = field;
+      values[`:f${index}`] = change.set[field];
+      return `#f${index} = :f${index}`;
+    });
+    const removals = (change.remove ?? []).map((field, index) => {
+      names[`#r${index}`] = field;
+      return `#r${index}`;
+    });
+    let condition = "attribute_exists(pk)";
+    if (change.when === "pending") {
+      condition += " AND pending = :yes";
+      values[":yes"] = true;
+    } else if (change.when === "no-request-id") {
+      condition += " AND attribute_not_exists(providerRequestId)";
+    }
+    try {
+      await handle.doc.send(
+        new UpdateCommand({
+          TableName: handle.table,
+          Key: { pk: ledgerPk(parsed.org), sk: parsed.sk },
+          UpdateExpression: `SET ${assignments.join(", ")}${assignments.length ? ", " : ""}#v = #v + :one${removals.length ? ` REMOVE ${removals.join(", ")}` : ""}`,
+          ConditionExpression: condition,
+          ExpressionAttributeNames: names,
+          ExpressionAttributeValues: values,
+        }),
+      );
+    } catch (error) {
+      if (!named(error, "ConditionalCheckFailedException")) throw error;
+    }
+  }
 
   function walletAdd(writes: DynamoWriteSet, org: string, delta: number, minimum?: number) {
     writes.update(walletKey(org), {
@@ -356,6 +409,8 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
             pending: true,
             attribution: clean(attribution ?? {}),
             allocations,
+            reconciliationState: "pending",
+            nextReconcileAt: createdAt + 5 * 60_000,
             createdAt,
             v: 1,
           },
@@ -583,6 +638,49 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
       if (!parsed) return null;
       const item = await get({ pk: ledgerPk(parsed.org), sk: parsed.sk });
       return item ? toEntry(item) : null;
+    },
+
+    async getEntryByCall(callId) {
+      const found = await get(pointerKey(`call:${callId}`));
+      if (!found || typeof found.entryId !== "string") return null;
+      return this.getEntry(found.entryId);
+    },
+
+    async lotOfSource(organizationId, source) {
+      const found = await get(pointerKey(source));
+      if (!found || found.organizationId !== organizationId) return null;
+      const lots = await this.listLots(organizationId);
+      return lots.find((lot) => lot.id === found.entryId) ?? null;
+    },
+
+    async recordReceipt(id, usage, providerRequestId) {
+      await annotate(id, {
+        set: {
+          usage: clean(usage),
+          ...(providerRequestId ? { providerRequestId } : {}),
+        },
+        when: "pending",
+      });
+    },
+
+    async setProviderRequestId(id, providerRequestId) {
+      await annotate(id, {
+        set: { providerRequestId },
+        when: "no-request-id",
+      });
+    },
+
+    async setReconciliation(id, update) {
+      await annotate(id, {
+        set: {
+          reconciliationState: update.state,
+          ...(update.providerRequestId ? { providerRequestId: update.providerRequestId } : {}),
+          ...(update.nextReconcileAt instanceof Date
+            ? { nextReconcileAt: update.nextReconcileAt.getTime() }
+            : {}),
+        },
+        remove: update.nextReconcileAt === null ? ["nextReconcileAt"] : [],
+      });
     },
 
     async listEntries(organizationId, options = {}) {

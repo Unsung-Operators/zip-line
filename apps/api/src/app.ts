@@ -113,6 +113,7 @@ import { isTrustedOrigin, mobileAuthOrigins } from "./auth/trusted-origins.js";
 import { mountUserDeviceRoutes } from "./auth/user-devices.js";
 import { createBillingService } from "./billing/billing.js";
 import { mountBillingRoutes } from "./billing/billing-webhook.js";
+import { configureCreditStores } from "./billing/credit-stores.js";
 import { mountBotAccess, prepareMcpAuthorization } from "./bot-access/public-api-routes.js";
 import { mountBotAvatarFiles } from "./bots/bot-avatar-file.js";
 import { createSpeechSummarizer } from "./calls/speech-summary.js";
@@ -351,13 +352,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const artifacts = createArtifactStore(env.dataDir, prisma);
   const dalModule = await import("@rakazo/dal");
   const dal = await dalModule.createDalFromEnv({ db: prisma });
-  // CREDIT_LEDGER_MODE=dal resolves the credit ledger store of DB_BACKEND at startup. Both stores
-  // must agree on where the balance lives, so the ledger needs the wallet on the DAL too.
-  if (process.env.CREDIT_LEDGER_MODE === "dal") {
-    if (process.env.CREDIT_WALLET_MODE !== "dal")
-      throw new Error("CREDIT_LEDGER_MODE=dal needs CREDIT_WALLET_MODE=dal.");
-    dal.store(dalModule.CREDIT_LEDGER_STORE);
-  }
+  configureCreditStores(dal, dalModule);
   // Memory documents live on the configured backend; Postgres runs today's queries unchanged.
   const memory = new MarkdownMemoryStore(prisma, dal.store(dalModule.MEMORY_DOCUMENT_STORE));
   const { messaging, installations: messagingInstallations } = messagingOverride

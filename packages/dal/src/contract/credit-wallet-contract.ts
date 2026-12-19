@@ -130,5 +130,15 @@ export function describeCreditWalletContract(
         await store.chooseFunding(a, "byok");
         expect(await store.get(b)).toMatchObject({ mode: null, balanceMicros: 0 });
       }));
+
+    it("records the first grant spend for exactly one caller", () =>
+      withFixture(async ({ store, newOrganization }) => {
+        const org = await newOrganization();
+        expect((await store.ensure(org)).grantSpentAt).toBeNull();
+        const claims = await Promise.all([1, 2, 3].map(() => store.claimGrantSpent(org)));
+        expect(claims.filter(Boolean)).toHaveLength(1);
+        expect((await store.get(org))?.grantSpentAt).toBeInstanceOf(Date);
+        expect(await store.claimGrantSpent(org)).toBe(false);
+      }));
   });
 }

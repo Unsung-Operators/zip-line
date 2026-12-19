@@ -528,5 +528,87 @@ export function describeCreditLedgerContract(
         }
         await expectInvariant(f, org);
       }));
+
+    it("finds a reservation by call and keeps receipts and reconciliation on it", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 1_000,
+          expiresAt: null,
+        });
+        const callId = `call-${org}`;
+        const { reservationId } = await store.reserve({
+          organizationId: org,
+          amountMicros: 300,
+          callId,
+          attribution: { userId: "u1", provider: "p", model: "m" },
+        });
+        const found = await store.getEntryByCall(callId);
+        expect(found?.id).toBe(reservationId);
+        expect(found).toMatchObject({
+          pending: true,
+          providerRequestId: null,
+          reconciliationState: "pending",
+        });
+        expect(await store.getEntryByCall(`other-${org}`)).toBeNull();
+
+        await store.recordReceipt(reservationId, { costUsd: 0.0002 }, "req-1");
+        await store.setProviderRequestId(reservationId, "req-2");
+        const receipt = await store.getEntry(reservationId);
+        expect(receipt?.providerRequestId).toBe("req-1");
+        expect(receipt?.attribution.usage).toEqual({ costUsd: 0.0002 });
+
+        await store.settle(reservationId, 200);
+        // A settled reservation keeps its record: a late receipt changes nothing.
+        await store.recordReceipt(reservationId, { costUsd: 9 }, "req-3");
+        const settled = await store.getEntry(reservationId);
+        expect(settled?.providerRequestId).toBe("req-1");
+        expect(settled?.attribution.usage).toEqual({ costUsd: 0.0002 });
+
+        await store.setReconciliation(reservationId, {
+          state: "complete",
+          nextReconcileAt: null,
+        });
+        expect((await store.getEntry(reservationId))?.reconciliationState).toBe("complete");
+        // Bookkeeping never touches the money.
+        expect(await f.balance(org)).toBe(800);
+        await expectInvariant(f, org);
+      }));
+
+    it("sets a provider request id only when there is none", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 100,
+          expiresAt: null,
+        });
+        const { reservationId } = await store.reserve({
+          organizationId: org,
+          amountMicros: 10,
+          callId: `call-${org}`,
+        });
+        await store.setProviderRequestId(reservationId, "first");
+        await store.setProviderRequestId(reservationId, "second");
+        expect((await store.getEntry(reservationId))?.providerRequestId).toBe("first");
+      }));
+
+    it("finds the lot a source created, only for its own organization", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const other = await f.newOrganization();
+        const { lotId } = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 100,
+          expiresAt: null,
+        });
+        expect((await store.lotOfSource(org, `grant:${org}`))?.id).toBe(lotId);
+        expect(await store.lotOfSource(org, `grant:none-${org}`)).toBeNull();
+        expect(await store.lotOfSource(other, `grant:${org}`)).toBeNull();
+      }));
   });
 }

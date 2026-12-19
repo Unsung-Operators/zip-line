@@ -215,6 +215,13 @@ export async function reconcileCreditPurchase(
   });
 }
 
+/** What a reservation of `maxCostUsd` holds, in micro-dollars; an unpriced or absurd cost throws. */
+export function reservationMicros(maxCostUsd: number): bigint {
+  if (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0 || maxCostUsd > 10_000)
+    throw new Error(MODEL_UNPRICED_FOR_CREDITS_ERROR);
+  return BigInt(Math.ceil(maxCostUsd * MICROS_PER_DOLLAR));
+}
+
 /** Atomic debit prevents concurrent calls from reserving the same available funds. */
 export async function reserveModelCredits(
   prisma: PrismaClient,
@@ -231,12 +238,10 @@ export async function reserveModelCredits(
   },
   now = new Date(),
 ) {
-  if (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0 || maxCostUsd > 10_000)
-    throw new Error(MODEL_UNPRICED_FOR_CREDITS_ERROR);
   return reserveModelCreditMicros(
     prisma,
     organizationId,
-    BigInt(Math.ceil(maxCostUsd * MICROS_PER_DOLLAR)),
+    reservationMicros(maxCostUsd),
     attribution,
     now,
   );
@@ -424,6 +429,18 @@ export async function recordModelCreditReceipt(
         data: { nextReconcileAt: new Date() },
       });
     });
+}
+
+/** Keeps the provider's id of a call, once: the first one reported stands. */
+export async function setModelCreditProviderRequestId(
+  prisma: PrismaClient,
+  id: string,
+  providerRequestId: string,
+) {
+  await prisma.modelCreditEntry.updateMany({
+    where: { id, providerRequestId: null },
+    data: { providerRequestId },
+  });
 }
 
 /** The background reconciler calls this when no new invoice arrives. */
