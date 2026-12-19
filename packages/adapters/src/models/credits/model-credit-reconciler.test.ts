@@ -587,6 +587,7 @@ const ledgerEntry: CreditEntry = {
   reconciliationAttempts: 0,
   nextReconcileAt: new Date(0),
   revision: 4,
+  disputedMicros: 0,
   createdAt: new Date(0),
 };
 
