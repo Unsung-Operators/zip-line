@@ -4,10 +4,12 @@ import { ownedBillingAccounts, recordAuditEvent, unexpiredCreditAccount } from "
 import { bestEffort } from "@rakazo/logging";
 import { createBillingService } from "../../billing/billing.js";
 import { withCheckoutLease } from "../../billing/checkout-lease.js";
+import { creditStoresForCli } from "../credit-cli-stores.js";
 import { adminEmail, findAdminAccount } from "./account-target.js";
 import type { AdminCommand, AdminContext } from "./admin-command.js";
 import { AdminCommandError } from "./admin-command.js";
 import { adminBillingProvider } from "./billing-provider.js";
+import { invoiceCreditsOnStores } from "./invoice-credits-store.js";
 
 const BILLING_REFERENCE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -267,6 +269,8 @@ async function invoiceCredits(
   organizationId: string,
   refund: { creditPurchaseId: string; createdAt: string },
 ) {
+  const stores = await creditStoresForCli(prisma);
+  if (stores) return invoiceCreditsOnStores(stores, organizationId, refund);
   if (!(await prisma.modelCreditAccount.findUnique({ where: { organizationId } }))) return null;
   // Credits that lapsed but are not expired yet would otherwise inflate the balance.
   const [account, entry] = await Promise.all([
