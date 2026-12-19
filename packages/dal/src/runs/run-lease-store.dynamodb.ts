@@ -17,6 +17,7 @@ const NAMES: Record<string, string> = {
   "#e": "leaseExpiresAt",
   "#w": "wakeAt",
   "#v": "v",
+  "#er": "error",
   "#g1": "gsi1pk",
   "#g2": "gsi1sk",
 };
@@ -105,11 +106,39 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
         wakeAt: Item.wakeAt ? new Date(Number(Item.wakeAt)) : null,
       };
     },
+    async getOutcome(ref) {
+      const { GetCommand } = await import("@aws-sdk/lib-dynamodb");
+      const { Item } = await handle.doc.send(
+        new GetCommand({ TableName: handle.table, Key: key(ref), ConsistentRead: true }),
+      );
+      if (!Item) return undefined;
+      return {
+        status: Item.status as string,
+        error: (Item.error as string | undefined) ?? null,
+        leaseExpiresAt: Item.leaseExpiresAt ? new Date(Number(Item.leaseExpiresAt)) : null,
+      };
+    },
+    async cancel(ref, options) {
+      const error = options?.error;
+      const item = await update(
+        ref,
+        `ADD #v :one SET #s = :cancelled${error === undefined ? "" : ", #er = :error"} REMOVE #o, #e, #w, #g1, #g2${error === undefined ? ", #er" : ""}`,
+        "#s IN (:queued, :leased, :running)",
+        {
+          ":cancelled": "cancelled",
+          ":queued": "queued",
+          ":leased": "leased",
+          ":running": "running",
+          ...(error === undefined ? {} : { ":error": error }),
+        },
+      );
+      return item !== undefined;
+    },
     async claim(ref, { workerId, now, leaseMs }) {
       const at = now.getTime();
       const item = await update(
         ref,
-        "ADD #f :one, #v :one SET #s = :leased, #o = :worker, #e = :expires REMOVE #w, #g1, #g2",
+        "ADD #f :one, #v :one SET #s = :leased, #o = :worker, #e = :expires REMOVE #w, #g1, #g2, #er",
         "(#s = :queued AND (attribute_not_exists(#w) OR #w <= :now)) OR (#s IN (:leased, :running) AND #e <= :now)",
         {
           ":leased": "leased",

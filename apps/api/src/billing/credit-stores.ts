@@ -25,6 +25,7 @@ export function configureCreditStores(
   useCreditStores({
     wallet: wallet ? dal.store(dalModule.CREDIT_WALLET_STORE) : undefined,
     ledger: ledgerStore,
+    runs: ledger ? dal.store(dalModule.RUN_LEASE_STORE) : undefined,
   });
   syncOnLedger = dalModule.syncCreditPurchasesOnLedger;
 }

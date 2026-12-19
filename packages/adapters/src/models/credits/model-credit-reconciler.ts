@@ -1,5 +1,5 @@
 import type { AgentUsage, ModelUsageLookup } from "@rakazo/adapter-kit";
-import type { CreditEntry, CreditLedgerStore } from "@rakazo/dal";
+import type { CreditEntry, CreditLedgerStore, RunLeaseStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import {
   expireModelCredits,
@@ -213,6 +213,8 @@ export function createModelCreditReconciler(deps: {
    * claims and the call's bookkeeping then go through it. Without one, Prisma as before.
    */
   ledger?: CreditLedgerStore | (() => CreditLedgerStore | undefined);
+  /** The run store read with the ledger store: a call's run decides a user stop from a deploy. */
+  runs?: RunLeaseStore | (() => RunLeaseStore | undefined);
   now?: () => Date;
 }) {
   const { prisma, lookup } = deps;
@@ -223,6 +225,7 @@ export function createModelCreditReconciler(deps: {
       const now = deps.now?.() ?? new Date();
       // Read per tick: the API configures the credit stores after the runtime is assembled.
       const ledger = typeof deps.ledger === "function" ? deps.ledger() : deps.ledger;
+      const runs = ledger && (typeof deps.runs === "function" ? deps.runs() : deps.runs);
       const expiring = ledger
         ? await ledger.listOrganizationsWithDueLots(now, 25)
         : [
@@ -321,10 +324,15 @@ export function createModelCreditReconciler(deps: {
               call.runId &&
               ((awaitingReceipt && lastAttempt) || usage?.countedTokens?.ifStopped)
             ) {
-              const run = await prisma.run.findUnique({
-                where: { id: call.runId },
-                select: { status: true, leaseExpiresAt: true, error: true },
-              });
+              // A call without its space cannot be looked up in the store: like a deleted run.
+              const run = runs
+                ? call.spaceId
+                  ? await runs.getOutcome({ spaceId: call.spaceId, runId: call.runId })
+                  : undefined
+                : await prisma.run.findUnique({
+                    where: { id: call.runId },
+                    select: { status: true, leaseExpiresAt: true, error: true },
+                  });
               // A deleted run cannot prove the call was not stopped by its user.
               // Keep the conservative full-rate count until provider evidence replaces it.
               stoppedByUser = !run || (run.status === "cancelled" && run.error == null);
