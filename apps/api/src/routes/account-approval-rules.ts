@@ -4,8 +4,8 @@ import {
   ApprovalRulesChangedError,
   checkedApprovalOwner,
   prepareApprovalRule,
-  removeApprovalRule,
-  saveApprovalRule,
+  removeApprovalRuleOnce,
+  saveApprovalRuleOnce,
 } from "@rakazo/db";
 
 type Actor = { userId: string; spaceId: string };
@@ -26,7 +26,7 @@ export async function saveApprovalRuleEdit(
 ) {
   const store = approvalRuleEditStore();
   if (!store) {
-    return prisma.$transaction((tx) => saveApprovalRule(tx, actor, input, scope, expected));
+    return saveApprovalRuleOnce(prisma, actor, input, scope, expected);
   }
   const rule = prepareApprovalRule(input);
   const owner = await checkedApprovalOwner(prisma, actor, scope, expected);
@@ -45,9 +45,7 @@ export async function removeApprovalRuleEdit(
 ) {
   const store = approvalRuleEditStore();
   if (!store) {
-    await prisma.$transaction((tx) =>
-      removeApprovalRule(tx, actor, input.id, input.scope, input.expectedTarget),
-    );
+    await removeApprovalRuleOnce(prisma, actor, input.id, input.scope, input.expectedTarget);
     return;
   }
   const owner = await checkedApprovalOwner(prisma, actor, input.scope, input.expectedTarget);

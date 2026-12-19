@@ -354,3 +354,25 @@ export async function saveAutoReviewPreference(
     });
   }
 }
+
+/** `saveApprovalRule` in its own transaction, for callers that are not already in one. */
+export function saveApprovalRuleOnce(
+  prisma: PrismaClient,
+  scope: Scope,
+  input: ApprovalRuleInput,
+  requested?: SettingsScope,
+  expected?: EffectiveApprovalTarget,
+) {
+  return prisma.$transaction((tx) => saveApprovalRule(tx, scope, input, requested, expected));
+}
+
+/** `removeApprovalRule` in its own transaction, for callers that are not already in one. */
+export function removeApprovalRuleOnce(
+  prisma: PrismaClient,
+  scope: Scope,
+  id: string,
+  requested?: SettingsScope,
+  expected?: EffectiveApprovalTarget,
+) {
+  return prisma.$transaction((tx) => removeApprovalRule(tx, scope, id, requested, expected));
+}
