@@ -102,7 +102,11 @@ function toEntry(item: Item): CreditEntry {
     amountMicros: num(item.amountMicros),
     pending: item.pending === true,
     callId: typeof item.callId === "string" ? item.callId : null,
-    attribution: (item.attribution ?? {}) as CreditEntryAttribution,
+    attribution: {
+      ...((item.attribution ?? {}) as CreditEntryAttribution),
+      // A receipt replaces the funding snapshot the reservation held, as the Postgres column does.
+      ...(item.usage === undefined ? {} : { usage: item.usage }),
+    },
     providerRequestId: typeof item.providerRequestId === "string" ? item.providerRequestId : null,
     reconciliationState:
       typeof item.reconciliationState === "string" ? item.reconciliationState : null,
