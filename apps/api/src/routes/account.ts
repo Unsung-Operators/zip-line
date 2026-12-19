@@ -1,7 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import {
-  approvalRuleEditStore,
   changeUserTimezone,
   createReleaseFreshness,
   credentialProviderOriginsFor,
@@ -35,11 +34,9 @@ import {
 } from "@rakazo/core";
 import { urlSite } from "@rakazo/core/egress";
 import {
-  ApprovalRulesChangedError,
   accountPreferencesChangesScope,
   auditLogAccess,
   auditLogScope,
-  checkedApprovalOwner,
   commitBotUpdate,
   deploymentModelChangesScope,
   findAutoReviewPreference,
@@ -54,12 +51,9 @@ import {
   newestVoiceCredentialOrder,
   Prisma,
   pageChangesScope,
-  prepareApprovalRule,
   readEffectiveApprovalRules,
-  removeApprovalRule,
   runAsSystem,
   runAsTenant,
-  saveApprovalRule,
   saveAutoReviewPreference,
   selectVoicePreference,
   vaultChangesScope,
@@ -100,6 +94,7 @@ import {
 } from "../models/model-connect-analytics.js";
 import type { RouterDeps } from "../router.js";
 import { updaterRoutes } from "../updater/updater-routes.js";
+import { removeApprovalRuleEdit, saveApprovalRuleEdit } from "./account-approval-rules.js";
 import type { RouterContext } from "./context.js";
 import { HEARTBEAT, meDto, mergeStreams, withHeartbeats } from "./shared.js";
 
@@ -115,35 +110,6 @@ export function accountRoutes(ctx: RouterContext) {
   const voiceCatalogCache = createVoiceCatalogCache();
   const preferencesChanged = (userId: string) =>
     deps.events.publishSpaceChange?.(accountPreferencesChangesScope(userId), "preferences");
-
-  // The store takes the settings lock; under it, the copy that applies must still be the one the
-  // write was planned for.
-  type Writer = { userId: string; spaceId: string };
-  const verifyOwner = async (
-    actor: Writer,
-    owner: { kind: string },
-    scope: Parameters<typeof checkedApprovalOwner>[2],
-    expected: Parameters<typeof checkedApprovalOwner>[3],
-  ) => {
-    const again = await checkedApprovalOwner(deps.prisma, actor, scope, expected);
-    if (again.kind !== owner.kind) throw new ApprovalRulesChangedError();
-  };
-  const saveThroughStore = async (
-    store: NonNullable<ReturnType<typeof approvalRuleEditStore>>,
-    actor: Writer,
-    input: Parameters<typeof prepareApprovalRule>[0],
-    scope: Parameters<typeof checkedApprovalOwner>[2],
-    expected: Parameters<typeof checkedApprovalOwner>[3],
-  ) => {
-    const rule = prepareApprovalRule(input);
-    const owner = await checkedApprovalOwner(deps.prisma, actor, scope, expected);
-    const { saved } = await store.applyRuleChanges(actor.spaceId, owner, [{ kind: "save", rule }], {
-      verify: () => verifyOwner(actor, owner, scope, expected),
-    });
-    const [row] = saved;
-    if (!row) throw new Error("The approval rule was not saved.");
-    return row;
-  };
 
   return {
     releaseFreshness: authed.releaseFreshness.handler(async ({ context }) => {
@@ -461,36 +427,18 @@ export function accountRoutes(ctx: RouterContext) {
       }),
       set: authed.approvalRules.set.handler(async ({ context, input }) => {
         const { scope, expectedTarget, ...rule } = input;
-        const store = approvalRuleEditStore();
-        const saved = store
-          ? await saveThroughStore(store, context.actor, rule, scope, expectedTarget)
-          : await deps.prisma.$transaction((tx) =>
-              saveApprovalRule(tx, context.actor, rule, scope, expectedTarget),
-            );
+        const saved = await saveApprovalRuleEdit(
+          deps.prisma,
+          context.actor,
+          rule,
+          scope,
+          expectedTarget,
+        );
         await preferencesChanged(context.actor.userId);
         return approvalRuleDto(saved);
       }),
       remove: authed.approvalRules.remove.handler(async ({ context, input }) => {
-        const store = approvalRuleEditStore();
-        if (store) {
-          const owner = await checkedApprovalOwner(
-            deps.prisma,
-            context.actor,
-            input.scope,
-            input.expectedTarget,
-          );
-          const { removed } = await store.applyRuleChanges(
-            context.actor.spaceId,
-            owner,
-            [{ kind: "remove", id: input.id }],
-            { verify: () => verifyOwner(context.actor, owner, input.scope, input.expectedTarget) },
-          );
-          if (input.expectedTarget && removed === 0) throw new ApprovalRulesChangedError();
-        } else {
-          await deps.prisma.$transaction((tx) =>
-            removeApprovalRule(tx, context.actor, input.id, input.scope, input.expectedTarget),
-          );
-        }
+        await removeApprovalRuleEdit(deps.prisma, context.actor, input);
         await preferencesChanged(context.actor.userId);
         return { ok: true as const };
       }),
