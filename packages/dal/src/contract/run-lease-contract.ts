@@ -135,5 +135,54 @@ export function describeRunLeaseContract(
         await expect(claim(store, foreign, "w1")).resolves.toBeUndefined();
         expect((await store.get(run))?.status).toBe("queued");
       }));
+
+    it("reads a run's outcome: status, error and lease end", () =>
+      withRun(async ({ store }, run) => {
+        await expect(store.getOutcome(run)).resolves.toEqual({
+          status: "queued",
+          error: null,
+          leaseExpiresAt: null,
+        });
+        await claim(store, run, "w1");
+        const leased = await store.getOutcome(run);
+        expect(leased?.status).toBe("leased");
+        expect(leased?.leaseExpiresAt).toBeInstanceOf(Date);
+      }));
+
+    it("cancels an unfinished run once, with or without a system reason", () =>
+      withRun(async ({ store }, run) => {
+        await claim(store, run, "w1");
+        await expect(store.cancel(run)).resolves.toBe(true);
+        await expect(store.getOutcome(run)).resolves.toEqual({
+          status: "cancelled",
+          error: null,
+          leaseExpiresAt: null,
+        });
+        await expect(store.cancel(run, { error: "late" })).resolves.toBe(false);
+        // The holder's lease is gone with the run.
+        await expect(
+          store.heartbeat(run, { workerId: "w1", fence: 1, now: new Date(), leaseMs: 60_000 }),
+        ).resolves.toBe(false);
+      }));
+
+    it("records why the system cancelled a run", () =>
+      withRun(async ({ store }, run) => {
+        await expect(store.cancel(run, { error: "stuck" })).resolves.toBe(true);
+        expect((await store.getOutcome(run))?.error).toBe("stuck");
+        await expect(store.cancel(run)).resolves.toBe(false);
+      }));
+
+    it("does not cancel a finished run, or one in another space", () =>
+      withRun(async ({ store, otherSpaceId }, run) => {
+        await claim(store, run, "w1");
+        await expect(
+          store.release(run, { workerId: "w1", fence: 1 }, { status: "completed" }),
+        ).resolves.toBe(true);
+        await expect(store.cancel(run)).resolves.toBe(false);
+        expect((await store.getOutcome(run))?.status).toBe("completed");
+        const foreign = { spaceId: otherSpaceId, runId: run.runId };
+        await expect(store.getOutcome(foreign)).resolves.toBeUndefined();
+        await expect(store.cancel(foreign)).resolves.toBe(false);
+      }));
   });
 }
