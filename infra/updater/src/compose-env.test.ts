@@ -46,6 +46,7 @@ const PROTECTED_BROWSER_HOST =
   "the protected sign-in launcher uses host paths and runs on the container engine host";
 const NOT_PASSED: Record<string, string> = {
   VITEST: "set by the test runner",
+  AWS_LAMBDA_FUNCTION_NAME: "set by the Lambda runtime in the run executor function",
   OWNER_EMAIL: "bootstrap-owner CLI input, passed on its own command line",
   OWNER_PASSWORD: "bootstrap-owner CLI input, passed on its own command line",
   DEMO_ACCOUNT_EMAIL: "publishes a shared login; only throwaway pull request previews set it",

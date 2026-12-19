@@ -3,7 +3,14 @@ import { lambdaExecutorEnabled } from "@rakazo/contracts";
 
 type ExecutorRuntime = { handlers: BackgroundJobHandlers; stop(): Promise<void> };
 
-const ready = Promise.withResolvers<ExecutorRuntime>();
+let provide!: (runtime: ExecutorRuntime) => void;
+let fail!: (error: unknown) => void;
+const ready = new Promise<ExecutorRuntime>((resolve, reject) => {
+  provide = resolve;
+  fail = reject;
+});
+// A failed startup rejects on the first invocation; with no invocation yet it is not unhandled.
+ready.catch(() => undefined);
 
 /** True inside a Lambda function of the run executor (`RUN_EXECUTOR=lambda`): the worker then builds its job handlers and listens for nothing. */
 export function inExecutorLambda(env: Record<string, string | undefined> = process.env): boolean {
@@ -12,14 +19,14 @@ export function inExecutorLambda(env: Record<string, string | undefined> = proce
 
 /** Called by the worker's startup once its handlers exist, in place of starting its job host. */
 export function provideExecutorRuntime(runtime: ExecutorRuntime): void {
-  ready.resolve(runtime);
+  provide(runtime);
 }
 
 /** Called when the worker's startup fails, so the first invocation fails with the reason. */
 export function failExecutorRuntime(error: unknown): void {
-  ready.reject(error);
+  fail(error);
 }
 
 export function executorRuntime(): Promise<ExecutorRuntime> {
-  return ready.promise;
+  return ready;
 }
