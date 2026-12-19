@@ -104,14 +104,15 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
         gsi1pk: "SYS#RunDue",
         gsi1sk: String(run.wakeAt?.getTime() ?? 0).padStart(15, "0"),
       });
-      const plain = () =>
-        handle.doc.send(
+      const plain = async () => {
+        await handle.doc.send(
           new PutCommand({
             TableName: handle.table,
             ConditionExpression: "attribute_not_exists(pk)",
             Item: item(undefined),
           }),
         );
+      };
       if (!run.routineId) return plain();
       // The run and the routine's busy count are one transaction, so a delete of the routine
       // either sees this run or fails its version condition.
