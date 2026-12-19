@@ -303,3 +303,8 @@ export function routineEditStore(): RoutineStore | undefined {
 export function routineRowOf(record: RoutineRecord): RoutineRow {
   return asRow(record);
 }
+
+/** The store that approval-rule edits write through, or undefined while the flag is off. */
+export function approvalRuleEditStore(): ApprovalRuleStore | undefined {
+  return stores.approvalRules;
+}

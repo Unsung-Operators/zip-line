@@ -173,6 +173,45 @@ export async function lockAccountApprovals(
   `);
 }
 
+/** The rule as it is stored (the match value repaired), or the error for a rule that can never be saved. */
+export function prepareApprovalRule(input: ApprovalRuleInput): ApprovalRuleInput {
+  // The row stores the match value repaired, so the lock, the comparison and the save go by that.
+  const rule = { ...input, matchValue: storedText(input.matchValue, "matchValue") };
+  if (
+    rule.effect === "always_allow" &&
+    rule.matchKind === "tool" &&
+    !toolAllowsStandingApproval(rule.matchValue)
+  ) {
+    throw new ClientError(
+      "BAD_REQUEST",
+      "This tool requires approval each time and cannot be always allowed.",
+    );
+  }
+  return rule;
+}
+
+/**
+ * Whose copy a write lands in, checked as `approvalWriteTarget` does but without the lock: the
+ * ApprovalRuleStore takes the settings lock itself and runs this again under it.
+ */
+export async function checkedApprovalOwner(
+  prisma: ConfirmationsClient,
+  scope: Scope,
+  requested?: SettingsScope,
+  expected?: EffectiveApprovalTarget,
+) {
+  if (expected && requested !== undefined && requested !== expected.scope) {
+    throw new ApprovalRulesChangedError();
+  }
+  const effective = await confirmationsTarget(prisma, scope, expected ? undefined : requested);
+  if (expected && (expected.spaceId !== scope.spaceId || expected.scope !== effective)) {
+    throw new ApprovalRulesChangedError();
+  }
+  return effective === "account"
+    ? ({ kind: "account", userId: scope.userId } as const)
+    : ({ kind: "space", spaceId: scope.spaceId, userId: scope.userId } as const);
+}
+
 /**
  * Saves a rule once and drops any other effect on the same match in the same copy, so a match
  * has one rule. Tool paths on a connection match exactly, other targets ignore case, and the lock
@@ -186,18 +225,7 @@ export async function saveApprovalRule(
   expected?: EffectiveApprovalTarget,
   keepStricter = false,
 ) {
-  // The row stores the match value repaired, so the lock, the comparison and the save go by that.
-  const rule = { ...input, matchValue: storedText(input.matchValue, "matchValue") };
-  if (
-    rule.effect === "always_allow" &&
-    rule.matchKind === "tool" &&
-    !toolAllowsStandingApproval(rule.matchValue)
-  ) {
-    throw new ClientError(
-      "BAD_REQUEST",
-      "This tool requires approval each time and cannot be always allowed.",
-    );
-  }
+  const rule = prepareApprovalRule(input);
   const target = await approvalWriteTarget(tx, scope, requested, expected);
   const account = target === "account";
   const value = approvalRuleTargetKey(rule.matchKind, rule.matchValue);
