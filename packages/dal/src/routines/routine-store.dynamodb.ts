@@ -181,6 +181,9 @@ export function createDynamoRoutineStore(
   } = {},
 ): RoutineStore {
   const { runActivity } = options;
+  const missingLoaders = (["pausedSpaces", "runActivity", "spacesOf"] as const).filter(
+    (name) => !options[name],
+  );
 
   async function read(spaceId: string, id: string): Promise<Item | undefined> {
     const { GetCommand } = await import("@aws-sdk/lib-dynamodb");
@@ -214,6 +217,7 @@ export function createDynamoRoutineStore(
   }
 
   const store: RoutineStore = {
+    missingLoaders,
     async get(spaceId, id) {
       const item = await read(spaceId, id);
       return item ? toRecord(item) : undefined;

@@ -64,8 +64,16 @@ export function routineStoresFor(
     }
   | undefined {
   if (!dalRoutinesApprovalsEnabled(env)) return undefined;
+  const routines = dal.store(ROUTINE_STORE);
+  if (routines.missingLoaders?.length) {
+    throw new Error(
+      `DAL_ROUTINES_APPROVALS is on with DB_BACKEND=${dal.backend}, but the RoutineStore has no ` +
+        `${routines.missingLoaders.join(", ")} loader. Turn the flag off, or provide the loader ` +
+        "(runActivity needs a run store; see docs/dal-inventory.md).",
+    );
+  }
   return {
-    routines: dal.store(ROUTINE_STORE),
+    routines,
     approvalRules: dal.store(APPROVAL_RULE_STORE),
     bots: dal.store(BOT_STORE),
     mainChats: dal.store(MAIN_CHAT_STORE),
