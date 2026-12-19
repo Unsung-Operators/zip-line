@@ -2,8 +2,11 @@ import { MODEL_CREDITS_EXHAUSTED_ERROR } from "@rakazo/core";
 import type { Db } from "@rakazo/db";
 import {
   addModelCreditLot,
+  beginCreditPurchaseRead,
   creditAccount,
   expireModelCredits,
+  finishCreditPurchaseRead,
+  reconcileCreditPurchase,
   reserveModelCreditMicros,
   settleModelCreditMicrosTx,
 } from "@rakazo/db";
@@ -33,6 +36,7 @@ type EntryRow = {
   reconciliationAttempts: number;
   nextReconcileAt: Date | null;
   auditRevision: number;
+  disputedMicros: bigint;
   createdAt: Date;
 };
 
@@ -54,6 +58,7 @@ function toEntry(row: EntryRow): CreditEntry {
     reconciliationAttempts: row.reconciliationAttempts,
     nextReconcileAt: row.nextReconcileAt,
     revision: row.auditRevision,
+    disputedMicros: Number(row.disputedMicros),
     createdAt: row.createdAt,
   };
 }
@@ -136,6 +141,25 @@ export function createPostgresCreditLedgerStore(prisma: Db): CreditLedgerStore {
         now,
       );
       return { lotId };
+    },
+
+    async beginPurchaseRead(organizationId) {
+      return { read: Number(await beginCreditPurchaseRead(prisma, organizationId)) };
+    },
+
+    async reconcilePurchase(organizationId, purchase, options = {}) {
+      const granted = await reconcileCreditPurchase(
+        prisma,
+        organizationId,
+        purchase,
+        options.now,
+        options.read === undefined ? undefined : BigInt(options.read),
+      );
+      return { grantedMicros: granted };
+    },
+
+    async finishPurchaseRead(organizationId, read) {
+      await finishCreditPurchaseRead(prisma, organizationId, BigInt(read));
     },
 
     async expire(organizationId, now) {

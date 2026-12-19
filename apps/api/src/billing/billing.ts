@@ -64,7 +64,6 @@ import {
   replaceBillingCustomer,
   reserveByokTrialCheckout,
   syncBillingSnapshot,
-  syncCreditPurchases,
   unexpiredCreditAccount,
 } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
@@ -86,6 +85,7 @@ import { withCheckoutLease } from "./checkout-lease.js";
 import type { ComputerSizes } from "./computer-usage.js";
 import { createComputerSizes, readComputerUsage } from "./computer-usage.js";
 import type { CreditCode } from "./credit-codes.js";
+import { syncProviderCreditPurchases } from "./credit-stores.js";
 import { changeMonthlyCreditAmount } from "./monthly-credits.js";
 import { createPartnerSales } from "./partner-sales.js";
 import { schedulePlanStartEmails } from "./plan-start-emails.js";
@@ -257,7 +257,7 @@ export function createBillingService(deps: {
       const account = await prisma.billingAccount.findUnique({ where: { customerId } });
       if (account) {
         const listCreditPurchases = provider.listCreditPurchases.bind(provider);
-        const added = await syncCreditPurchases(prisma, account.organizationId, () =>
+        const added = await syncProviderCreditPurchases(prisma, account.organizationId, () =>
           listCreditPurchases(customerId),
         );
         const { firstActivation } = await wallet.activateFunded(account.organizationId, {

@@ -38,6 +38,10 @@ describeCreditLedgerContract(
           system(() => inner.claimReconciliation(entry, until)),
         reserve: (input) => system(() => inner.reserve(input)),
         settle: (id, cost, options) => system(() => inner.settle(id, cost, options)),
+        beginPurchaseRead: (org) => system(() => inner.beginPurchaseRead(org)),
+        reconcilePurchase: (org, purchase, options) =>
+          system(() => inner.reconcilePurchase(org, purchase, options)),
+        finishPurchaseRead: (org, read) => system(() => inner.finishPurchaseRead(org, read)),
         addLot: (input) => system(() => inner.addLot(input)),
         expire: (org, now) => system(() => inner.expire(org, now)),
         getEntry: (id) => system(() => inner.getEntry(id)),

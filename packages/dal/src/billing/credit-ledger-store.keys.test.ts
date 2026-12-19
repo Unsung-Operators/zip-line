@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { creditLotRank } from "./credit-ledger-store.dynamodb.js";
+import { creditLotRank } from "./credit-ledger-store.dynamodb.shared.js";
 
 describe("credit lot sort keys", () => {
   it("orders lots by expiry with never-expiring lots last", () => {

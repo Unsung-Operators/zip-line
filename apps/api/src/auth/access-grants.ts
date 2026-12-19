@@ -3,13 +3,9 @@ import type { AccessGrant, AccessGrantInput, ByokTier, CreditCodeSummary } from 
 import { AccessGrantInputSchema, ByokTierSchema } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import {
-  extendByokFreePeriod,
-  FREE_MONTH_DAYS,
-  isUniqueViolation,
-  reconcileCreditPurchase,
-} from "@rakazo/db";
+import { extendByokFreePeriod, FREE_MONTH_DAYS, isUniqueViolation } from "@rakazo/db";
 import type { CreditCode } from "../billing/credit-codes.js";
+import { reconcileCreditGrant } from "../billing/credit-stores.js";
 
 const LIST_LIMIT = 200;
 const WITH_CREATOR = { createdBy: { select: { email: true } } } as const;
@@ -118,7 +114,7 @@ export async function applyAccessGrants(
     });
     if (claimed.count === 0) continue;
     if (grant.creditCents > 0)
-      await reconcileCreditPurchase(prisma, organizationId, {
+      await reconcileCreditGrant(prisma, organizationId, {
         id: `grant_${grant.id}`,
         amountCents: grant.creditCents,
       });
