@@ -24,8 +24,10 @@ off by default, so a deploy with none of them set changes nothing but the functi
 2. **A Postgres the functions can reach.** The stack has no VPC, NAT or RDS, so the database must accept
    TLS connections from the internet (a managed provider, with a pooler in transaction mode if
    possible). Each running function holds up to `ZIPLINE_DB_POOL_MAX` connections (default 2): with 100
-   concurrent runs that is 200. Size the pooler for it. `DB_BACKEND=dynamodb` is not ready (the D-series
-   issues #20 to #29 are open), so Postgres it is.
+   concurrent runs that is 200. Size the pooler for it. The target is DynamoDB only, with no Postgres in the
+   serverless deploy; `DB_BACKEND=dynamodb` is not ready (the D-series issues #20 to #29 are open, see
+   `docs/dal/status.md`), so until D4 (accounts, sessions, bots) and D1 to D3 land, this stack does
+   not run without a Postgres.
 3. **The `-worker` function is still a placeholder.** Nothing consumes the `jobs`, `wakeups` and
    `fanout` queues, the reconciler tick or the sweeps. What works without it: a run that is due now
    (a chat message, an immediate webhook) goes API -> bus -> executor and runs, and continues across
