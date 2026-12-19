@@ -174,6 +174,20 @@ export async function deleteRoutineRow(
   return true;
 }
 
+/** What a delivery needs of a routine it may start. */
+export type InboundRoutine = Pick<
+  RoutineRecord,
+  | "id"
+  | "name"
+  | "prompt"
+  | "modelProvider"
+  | "modelId"
+  | "thinkingLevel"
+  | "eventFilters"
+  | "memberUserId"
+  | "threadMode"
+>;
+
 type InboundDb = Pick<PrismaClient, "routine" | "bot">;
 
 /**
@@ -186,7 +200,7 @@ export async function inboundRoutineCandidates(
   prisma: InboundDb,
   target: InboundTarget,
   trigger: InboundTrigger,
-) {
+): Promise<InboundRoutine[]> {
   const routines = stores.routines;
   if (!routines) return findInboundRoutineRows(prisma, target, trigger);
   const rows = (await routines.list({ spaceId: target.spaceId, botId: target.botId })).filter(
@@ -197,7 +211,18 @@ export async function inboundRoutineCandidates(
     : false;
   return rows
     .filter((row) => row.memberUserId === null || (row.memberUserId === target.userId && ownChat))
-    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      prompt: row.prompt,
+      modelProvider: row.modelProvider,
+      modelId: row.modelId,
+      thinkingLevel: row.thinkingLevel,
+      eventFilters: row.eventFilters,
+      memberUserId: row.memberUserId,
+      threadMode: row.threadMode,
+    }));
 }
 
 function startsOn(row: RoutineRecord, trigger: InboundTrigger): boolean {
