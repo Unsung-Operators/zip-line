@@ -80,3 +80,4 @@ registerStore(MAIN_CHAT_STORE, {
     return createDynamoMainChatStore(dynamodb);
   },
 });
+export { createDynamoThreadEvents } from "./thread-events.dynamodb.js";
