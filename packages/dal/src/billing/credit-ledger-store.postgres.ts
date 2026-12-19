@@ -30,6 +30,9 @@ type EntryRow = {
   usage: unknown;
   providerRequestId: string | null;
   reconciliationState: string | null;
+  reconciliationAttempts: number;
+  nextReconcileAt: Date | null;
+  auditRevision: number;
   createdAt: Date;
 };
 
@@ -48,6 +51,9 @@ function toEntry(row: EntryRow): CreditEntry {
     attribution: attribution as CreditEntryAttribution,
     providerRequestId: row.providerRequestId,
     reconciliationState: row.reconciliationState,
+    reconciliationAttempts: row.reconciliationAttempts,
+    nextReconcileAt: row.nextReconcileAt,
+    revision: row.auditRevision,
     createdAt: row.createdAt,
   };
 }
@@ -86,6 +92,8 @@ const positive = (value: number, label: string) => {
  */
 export function createPostgresCreditLedgerStore(prisma: Db): CreditLedgerStore {
   return {
+    journalled: true,
+
     async reserve({ organizationId, amountMicros, callId, attribution, now }) {
       // Callers ensure the wallet first; an organization with none is just an empty one.
       await creditAccount(prisma, organizationId);
@@ -169,8 +177,11 @@ export function createPostgresCreditLedgerStore(prisma: Db): CreditLedgerStore {
     },
 
     async setReconciliation(entryId, update) {
-      await prisma.modelCreditEntry.update({
-        where: { id: entryId },
+      await prisma.modelCreditEntry.updateMany({
+        where: {
+          id: entryId,
+          ...(update.onlyIfPending ? { reconciliationState: "pending" } : {}),
+        },
         data: {
           reconciliationState: update.state,
           ...(update.providerRequestId ? { providerRequestId: update.providerRequestId } : {}),
@@ -179,6 +190,36 @@ export function createPostgresCreditLedgerStore(prisma: Db): CreditLedgerStore {
             : {}),
         },
       });
+    },
+
+    async listOrganizationsWithDueLots(now, limit) {
+      const lots = await prisma.modelCreditLot.findMany({
+        where: { expiresAt: { lte: now }, availableMicros: { gt: 0n } },
+        select: { organizationId: true },
+        take: limit,
+      });
+      return [...new Set(lots.map((lot) => lot.organizationId))];
+    },
+
+    async listDueReconciliations(now, limit) {
+      const rows = await prisma.modelCreditEntry.findMany({
+        where: {
+          reconciliationState: "pending",
+          nextReconcileAt: { lte: now },
+          callId: { not: null },
+        },
+        orderBy: [{ nextReconcileAt: "asc" }, { id: "asc" }],
+        take: limit,
+      });
+      return rows.map(toEntry);
+    },
+
+    async claimReconciliation(entry, until) {
+      const claimed = await prisma.modelCreditEntry.updateMany({
+        where: { id: entry.id, auditRevision: entry.revision, reconciliationState: "pending" },
+        data: { nextReconcileAt: until, reconciliationAttempts: { increment: 1 } },
+      });
+      return claimed.count > 0;
     },
 
     async listEntries(organizationId, options = {}) {

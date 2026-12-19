@@ -157,6 +157,41 @@ dbTests("durable model credit audit", () => {
     expect(lookup.lookupUsage).toHaveBeenCalledTimes(1);
     expect((await creditAccount(prisma, f.organizationId)).balanceMicros).toBe(9_750_000n);
   });
+  it("reconciles through the ledger store (CREDIT_LEDGER_MODE=dal): receipt recovery, one claim", async () => {
+    const f = await fixture();
+    const ledger = createPostgresCreditLedgerStore(prisma);
+    useCreditStores({ ledger, wallet: createPostgresCreditWalletStore(prisma) });
+    await recordCreditReceipt(prisma, f.callId, f.usage);
+    const later = () => new Date(Date.now() + 10 * 60_000);
+    await Promise.all(
+      [1, 2].map(() => createModelCreditReconciler({ prisma, ledger, now: later })()),
+    );
+    expect(await prisma.usageRecord.count({ where: { callId: f.callId } })).toBe(1);
+    expect((await creditAccount(prisma, f.organizationId)).balanceMicros).toBe(9_750_000n);
+    expect(await prisma.modelCreditEntry.findUnique({ where: { callId: f.callId } })).toMatchObject(
+      { pending: false, reconciliationState: "complete", nextReconcileAt: null },
+    );
+  });
+  it("recovers an interrupted stream by its provider id through the ledger store", async () => {
+    const f = await fixture();
+    const ledger = createPostgresCreditLedgerStore(prisma);
+    useCreditStores({ ledger, wallet: createPostgresCreditWalletStore(prisma) });
+    const held = await ledger.getEntryByCall(f.callId);
+    await ledger.setProviderRequestId(held!.id, f.usage.providerRequestId!);
+    const lookup: ModelUsageLookup = {
+      provider: "openrouter",
+      lookupUsage: vi.fn(async () => f.usage),
+    };
+    const reconcile = createModelCreditReconciler({
+      prisma,
+      lookup,
+      ledger,
+      now: () => new Date(Date.now() + 10 * 60_000),
+    });
+    await Promise.all([reconcile(), reconcile()]);
+    expect(lookup.lookupUsage).toHaveBeenCalledTimes(1);
+    expect((await creditAccount(prisma, f.organizationId)).balanceMicros).toBe(9_750_000n);
+  });
   it("applies a saved receipt over an existing unknown usage row before completing", async () => {
     const f = await fixture();
     await recordUsage(prisma, { ...f.event, costUsd: null, costSource: null }, f);

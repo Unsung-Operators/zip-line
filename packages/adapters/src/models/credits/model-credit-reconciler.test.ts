@@ -1,4 +1,5 @@
 import type { AgentUsage, ModelUsageLookup } from "@rakazo/adapter-kit";
+import type { CreditEntry, CreditLedgerStore } from "@rakazo/dal";
 import type * as Db from "@rakazo/db";
 import type { PrismaClient } from "@rakazo/db";
 import { recordModelCreditReceipt, recordUsage } from "@rakazo/db";
@@ -570,5 +571,182 @@ describe("model credit reconciler", () => {
         reason: "Legacy reservation requires manual attribution",
       }),
     ]);
+  });
+});
+
+const ledgerEntry: CreditEntry = {
+  id: "org|1|call-1",
+  organizationId: "org",
+  source: "call:call-1",
+  amountMicros: -1_000_000,
+  pending: true,
+  callId: "call-1",
+  attribution: { userId: "user-1", spaceId: "space-1", provider: "fake", model: "fake-model" },
+  providerRequestId: "gen-1",
+  reconciliationState: "pending",
+  reconciliationAttempts: 0,
+  nextReconcileAt: new Date(0),
+  revision: 4,
+  createdAt: new Date(0),
+};
+
+function ledgerWith(
+  due: CreditEntry[],
+  overrides: Partial<CreditLedgerStore> = {},
+): CreditLedgerStore {
+  return {
+    journalled: false,
+    listOrganizationsWithDueLots: vi.fn().mockResolvedValue([]),
+    listDueReconciliations: vi.fn().mockResolvedValue(due),
+    claimReconciliation: vi.fn().mockResolvedValue(true),
+    setReconciliation: vi.fn().mockResolvedValue(undefined),
+    recordReceipt: vi.fn().mockResolvedValue(undefined),
+    expire: vi.fn().mockResolvedValue({ expiredMicros: 0 }),
+    ...overrides,
+  } as unknown as CreditLedgerStore;
+}
+
+function prismaStub() {
+  return {
+    run: { findUnique: vi.fn().mockResolvedValue(null) },
+    modelCreditLot: { findMany: vi.fn() },
+    modelCreditEntry: { findMany: vi.fn(), updateMany: vi.fn() },
+    modelCreditAccount: { findMany: vi.fn().mockResolvedValue([]) },
+  };
+}
+
+const ledgerUsage: AgentUsage = {
+  providerRequestId: "gen-1",
+  inputTokens: 10,
+  outputTokens: 5,
+  costUsd: 0.25,
+  costSource: "provider-reported",
+  usageSource: "provider",
+};
+const ledgerLookup = (usage: Partial<AgentUsage> | null): ModelUsageLookup => ({
+  provider: "fake",
+  lookupUsage: vi.fn().mockResolvedValue(usage),
+});
+
+describe("model credit reconciler on the credit ledger store", () => {
+  beforeEach(() => vi.mocked(recordUsage).mockReset());
+  afterEach(() =>
+    installLogger(createLogger({ service: "rakazo-worker", level: "off", sinks: [] })),
+  );
+
+  it("expires lots, lists and claims calls and records their state through the store", async () => {
+    const ledger = ledgerWith([ledgerEntry], {
+      listOrganizationsWithDueLots: vi.fn().mockResolvedValue(["org"]),
+    });
+    const prisma = prismaStub();
+    const now = new Date(1_000);
+    await createModelCreditReconciler({
+      prisma: prisma as unknown as PrismaClient,
+      lookup: ledgerLookup(ledgerUsage),
+      ledger,
+      now: () => now,
+    })();
+    expect(ledger.listOrganizationsWithDueLots).toHaveBeenCalledWith(now, 25);
+    expect(ledger.expire).toHaveBeenCalledWith("org", now);
+    expect(ledger.claimReconciliation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: ledgerEntry.id, revision: 4 }),
+      new Date(now.getTime() + 120_000),
+    );
+    expect(vi.mocked(recordUsage).mock.calls[0]?.[1]).toMatchObject({
+      callId: "call-1",
+      provider: "fake",
+      model: "fake-model",
+      costUsd: 0.25,
+    });
+    expect(vi.mocked(recordUsage).mock.calls[0]?.[3]).toBe(true);
+    expect(ledger.setReconciliation).toHaveBeenCalledWith(ledgerEntry.id, {
+      state: "complete",
+      nextReconcileAt: null,
+      onlyIfPending: true,
+    });
+    expect(prisma.modelCreditLot.findMany).not.toHaveBeenCalled();
+    expect(prisma.modelCreditEntry.findMany).not.toHaveBeenCalled();
+    expect(prisma.modelCreditEntry.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("leaves a call another reconciler claimed first", async () => {
+    const ledger = ledgerWith([ledgerEntry], {
+      claimReconciliation: vi.fn().mockResolvedValue(false),
+    });
+    await createModelCreditReconciler({
+      prisma: prismaStub() as unknown as PrismaClient,
+      lookup: ledgerLookup(ledgerUsage),
+      ledger,
+      now: () => new Date(1_000),
+    })();
+    expect(recordUsage).not.toHaveBeenCalled();
+    expect(ledger.setReconciliation).not.toHaveBeenCalled();
+  });
+
+  it("backs off a call the provider cannot answer yet, and sends the last attempt to review", async () => {
+    const now = new Date(1_000);
+    const first = ledgerWith([ledgerEntry]);
+    await createModelCreditReconciler({
+      prisma: prismaStub() as unknown as PrismaClient,
+      lookup: ledgerLookup(null),
+      ledger: first,
+      now: () => now,
+    })();
+    expect(first.setReconciliation).toHaveBeenCalledWith(ledgerEntry.id, {
+      state: "pending",
+      nextReconcileAt: new Date(now.getTime() + 30_000),
+      onlyIfPending: true,
+    });
+
+    const last = ledgerWith([{ ...ledgerEntry, reconciliationAttempts: 5 }]);
+    const stuck = ledgerLookup(null);
+    vi.mocked(recordUsage).mockRejectedValueOnce(new Error("no receipt"));
+    await createModelCreditReconciler({
+      prisma: prismaStub() as unknown as PrismaClient,
+      lookup: stuck,
+      ledger: last,
+      now: () => now,
+    })();
+    expect(last.setReconciliation).toHaveBeenCalledWith(ledgerEntry.id, {
+      state: "needs_review",
+      nextReconcileAt: null,
+      onlyIfPending: true,
+    });
+  });
+
+  it("reads the store per tick, so one configured after startup is used", async () => {
+    const ledger = ledgerWith([]);
+    let configured: CreditLedgerStore | undefined;
+    const prisma = prismaStub();
+    prisma.modelCreditLot.findMany.mockResolvedValue([]);
+    prisma.modelCreditEntry.findMany.mockResolvedValue([]);
+    const tick = createModelCreditReconciler({
+      prisma: prisma as unknown as PrismaClient,
+      ledger: () => configured,
+      now: () => new Date(1_000),
+    });
+    await tick();
+    expect(prisma.modelCreditEntry.findMany).toHaveBeenCalledTimes(1);
+    configured = ledger;
+    await tick();
+    expect(ledger.listDueReconciliations).toHaveBeenCalledTimes(1);
+    expect(prisma.modelCreditEntry.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks balances against the journal only where the backend keeps one", async () => {
+    const prisma = prismaStub();
+    await createModelCreditReconciler({
+      prisma: prisma as unknown as PrismaClient,
+      ledger: ledgerWith([]),
+      now: () => new Date(1_000),
+    })();
+    expect(prisma.modelCreditAccount.findMany).not.toHaveBeenCalled();
+
+    await createModelCreditReconciler({
+      prisma: prisma as unknown as PrismaClient,
+      ledger: ledgerWith([], { journalled: true }),
+      now: () => new Date(1_000),
+    })();
+    expect(prisma.modelCreditAccount.findMany).toHaveBeenCalledTimes(1);
   });
 });

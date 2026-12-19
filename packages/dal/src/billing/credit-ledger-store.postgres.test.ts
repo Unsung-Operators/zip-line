@@ -29,6 +29,13 @@ describeCreditLedgerContract(
     const system = <T>(fn: () => Promise<T>) => runAsSystem("credit ledger store contract", fn);
     return {
       store: {
+        journalled: inner.journalled,
+        listOrganizationsWithDueLots: (now, limit) =>
+          system(() => inner.listOrganizationsWithDueLots(now, limit)),
+        listDueReconciliations: (now, limit) =>
+          system(() => inner.listDueReconciliations(now, limit)),
+        claimReconciliation: (entry, until) =>
+          system(() => inner.claimReconciliation(entry, until)),
         reserve: (input) => system(() => inner.reserve(input)),
         settle: (id, cost, options) => system(() => inner.settle(id, cost, options)),
         addLot: (input) => system(() => inner.addLot(input)),

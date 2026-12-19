@@ -26,8 +26,14 @@ export type CreditEntry = {
   readonly attribution: CreditEntryAttribution;
   /** The provider's id of the call, once a receipt or the stream reported it. */
   readonly providerRequestId: string | null;
-  /** The reconciler's bookkeeping of a call: `pending` until a final cost is known, then `complete`. */
+  /** The reconciler's bookkeeping of a call: `pending` until a final cost is known, then `complete` (or `needs_review`). */
   readonly reconciliationState: string | null;
+  /** How many times the reconciler claimed the call. */
+  readonly reconciliationAttempts: number;
+  /** When the reconciler looks at a pending call next; null once it is complete or in review. */
+  readonly nextReconcileAt: Date | null;
+  /** Changes with every write to the entry; `claimReconciliation` is conditional on it. */
+  readonly revision: number;
   readonly createdAt: Date;
 };
 
@@ -102,11 +108,30 @@ export interface CreditLedgerStore {
   setReconciliation(
     entryId: string,
     update: {
-      state: "pending" | "complete";
+      state: "pending" | "complete" | "needs_review";
       nextReconcileAt?: Date | null;
       providerRequestId?: string | null;
+      /** Changes nothing unless the call is still pending (the reconciler's final write). */
+      onlyIfPending?: boolean;
     },
   ): Promise<void>;
+  /** Organizations that have a lot past its expiry with value left, at most `limit`. */
+  listOrganizationsWithDueLots(now: Date, limit: number): Promise<string[]>;
+  /**
+   * Calls whose reconciliation is pending and due at `now`, earliest first, at most `limit`. A
+   * stale read is possible; `claimReconciliation` is what makes one reconciler own a call.
+   */
+  listDueReconciliations(now: Date, limit: number): Promise<CreditEntry[]>;
+  /**
+   * Takes a due call for the reconciler: counts an attempt and moves its next look to `until`.
+   * False when the entry changed since it was read (`revision`) or is no longer pending.
+   */
+  claimReconciliation(entry: { id: string; revision: number }, until: Date): Promise<boolean>;
+  /**
+   * Whether every balance change is also journalled in `billing_audit_events` (Postgres, by
+   * triggers), so the reconciler can check the wallet against it. DynamoDB has no journal yet.
+   */
+  readonly journalled: boolean;
   listEntries(
     organizationId: string,
     options?: { before?: Date; limit?: number },
