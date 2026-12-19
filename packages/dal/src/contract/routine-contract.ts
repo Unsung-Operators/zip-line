@@ -12,6 +12,8 @@ type Fixture = {
   otherUserId: string;
   /** Marks a Space as paused by an operator, as the backend knows it. */
   pauseSpace: (spaceId: string) => Promise<void>;
+  /** Records a run of the routine in `status`, last touched now, as the backend knows runs. */
+  startRun: (run: { spaceId: string; routineId: string; status: string }) => Promise<void>;
   cleanup?: () => Promise<void>;
 };
 
@@ -498,5 +500,103 @@ export function describeRoutineContract(
           ),
         ).not.toContain(created.id);
       }));
+
+    it("deletes only while the expected snapshot holds, and only in its own Space", () =>
+      withRoutines(async ({ store, spaceId, botId, userId, otherSpaceId }) => {
+        const made = await store.create({ spaceId, botId, userId, name: "gone", prompt: "p" });
+        const stale = new Date(made.updatedAt.getTime() - 1000);
+        await expect(
+          store.removeIf(spaceId, made.id, { expect: { updatedAt: stale } }),
+        ).resolves.toBeUndefined();
+        await expect(
+          store.removeIf(otherSpaceId, made.id, { expect: { updatedAt: made.updatedAt } }),
+        ).resolves.toBeUndefined();
+        await expect(
+          store.removeIf(spaceId, made.id, { expect: { userId: `${userId}-other` } }),
+        ).resolves.toBeUndefined();
+        await expect(store.get(spaceId, made.id)).resolves.toBeDefined();
+        const removed = await store.removeIf(spaceId, made.id, {
+          expect: { updatedAt: made.updatedAt, userId, active: false, endsAt: null },
+        });
+        expect(removed?.id).toBe(made.id);
+        await expect(store.get(spaceId, made.id)).resolves.toBeUndefined();
+        await expect(store.removeIf(spaceId, made.id, {})).resolves.toBeUndefined();
+      }));
+
+    it("deletes only while no run matches the activity guard", () =>
+      withRoutines(async ({ store, spaceId, botId, userId, startRun }) => {
+        const busy = await store.create({ spaceId, botId, userId, name: "busy", prompt: "p" });
+        const idle = await store.create({ spaceId, botId, userId, name: "idle", prompt: "p" });
+        await startRun({ spaceId, routineId: busy.id, status: "running" });
+        await startRun({ spaceId, routineId: idle.id, status: "completed" });
+        const guard = { statuses: ["queued", "running"] };
+        await expect(
+          store.removeIf(spaceId, busy.id, { noRunActivity: guard }),
+        ).resolves.toBeUndefined();
+        await expect(store.get(spaceId, busy.id)).resolves.toBeDefined();
+        // A finished run blocks only when it was touched after the guard's time.
+        const hour = 3_600_000;
+        await expect(
+          store.removeIf(spaceId, idle.id, {
+            noRunActivity: { ...guard, updatedAfter: new Date(Date.now() - hour) },
+          }),
+        ).resolves.toBeUndefined();
+        const removed = await store.removeIf(spaceId, idle.id, {
+          noRunActivity: { ...guard, updatedAfter: new Date(Date.now() + hour) },
+        });
+        expect(removed?.id).toBe(idle.id);
+        await expect(store.get(spaceId, idle.id)).resolves.toBeUndefined();
+      }));
+
+    it("lists the routines whose schedule ended, quiet ones only when asked", () =>
+      withRoutines(async ({ store, spaceId, botId, userId, startRun }) => {
+        const ended = (name: string, over: Record<string, unknown> = {}) =>
+          store.create({
+            spaceId,
+            botId,
+            userId,
+            name,
+            prompt: "p",
+            active: true,
+            nextRunAt: null,
+            endsAt: at("2009-01-01T00:00:00.000Z"),
+            ...over,
+          } as never);
+        const stranded = await ended("stranded");
+        const busy = await ended("busy-ended");
+        await startRun({ spaceId, routineId: busy.id, status: "running" });
+        const scheduled = await ended("scheduled", { nextRunAt: at("2030-01-01T00:00:00.000Z") });
+        const paused = await ended("inactive", { active: false });
+        const open = await ended("no-end", { endsAt: null });
+        const ids = async (quiet?: { statuses: string[] }) =>
+          (await store.listEnded({ limit: 100_000, ...(quiet ? { quiet } : {}) })).map((r) => r.id);
+        const all = await ids();
+        expect(all).toContain(stranded.id);
+        expect(all).toContain(busy.id);
+        for (const r of [scheduled, paused, open]) expect(all).not.toContain(r.id);
+        const quiet = await ids({ statuses: ["queued", "running"] });
+        expect(quiet).toContain(stranded.id);
+        expect(quiet).not.toContain(busy.id);
+        expect(await store.listEnded({ limit: 1 })).toHaveLength(1);
+        expect(await store.listEnded({ limit: 0 })).toEqual([]);
+      }));
+
+    it("lists a user's routines that are backed off, across Spaces", () =>
+      withRoutines(
+        async ({ store, spaceId, botId, userId, otherSpaceId, otherBotId, otherUserId }) => {
+          const make = (space: string, bot: string, user: string, name: string) =>
+            store.create({ spaceId: space, botId: bot, userId: user, name, prompt: "p" });
+          const held = await make(spaceId, botId, userId, "held");
+          const clear = await make(spaceId, botId, userId, "clear");
+          const theirs = await make(otherSpaceId, otherBotId, otherUserId, "theirs");
+          for (const r of [held, theirs])
+            await store.update(r.spaceId, r.id, { accountFailures: 2 });
+          const ids = (await store.listBackedOff(userId)).map((r) => r.id);
+          expect(ids).toContain(held.id);
+          expect(ids).not.toContain(clear.id);
+          expect(ids).not.toContain(theirs.id);
+          expect((await store.listBackedOff(otherUserId)).map((r) => r.id)).toContain(theirs.id);
+        },
+      ));
   });
 }

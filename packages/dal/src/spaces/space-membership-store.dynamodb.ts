@@ -67,5 +67,24 @@ export function createDynamoSpaceMembershipStore(handle: DynamoHandle): SpaceMem
       return (await members(spaceId, 2)).length > 1;
     },
     list: (spaceId) => members(spaceId),
+    async spacesOf(userId) {
+      const { QueryCommand } = await import("@aws-sdk/lib-dynamodb");
+      const found: string[] = [];
+      let start: Record<string, unknown> | undefined;
+      do {
+        const page = await handle.doc.send(
+          new QueryCommand({
+            TableName: handle.table,
+            IndexName: "gsi1",
+            KeyConditionExpression: "gsi1pk = :user AND begins_with(gsi1sk, :space)",
+            ExpressionAttributeValues: { ":user": `U#${userId}`, ":space": "Space#" },
+            ...(start ? { ExclusiveStartKey: start } : {}),
+          }),
+        );
+        for (const item of page.Items ?? []) found.push(String(item.gsi1sk).replace(/^Space#/, ""));
+        start = page.LastEvaluatedKey;
+      } while (start);
+      return found;
+    },
   };
 }

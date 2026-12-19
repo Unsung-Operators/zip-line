@@ -1,6 +1,11 @@
 import { dalRoutinesApprovalsEnabled } from "../config.js";
+import type { BotStore } from "../identity/bot-store.js";
+import { BOT_STORE } from "../identity/bot-store.js";
 import { registerStore } from "../registry.js";
+import { createDynamoSpaceMembershipStore } from "../spaces/space-membership-store.dynamodb.js";
 import { createDynamoSpaceStateStore } from "../spaces/space-state-store.dynamodb.js";
+import type { MainChatStore } from "../threads/main-chat-store.js";
+import { MAIN_CHAT_STORE } from "../threads/main-chat-store.js";
 import type { Dal } from "../types.js";
 import { createDynamoApprovalRuleStore } from "./approval-rule-store.dynamodb.js";
 import type { ApprovalRuleStore } from "./approval-rule-store.js";
@@ -25,8 +30,12 @@ registerStore(ROUTINE_STORE, {
     if (!dynamodb) throw new Error("RoutineStore on dynamodb needs the DynamoDB handle.");
     // The reconciler scan leaves paused Spaces out; the routine index cannot join to them.
     const spaces = createDynamoSpaceStateStore(dynamodb);
+    const memberships = createDynamoSpaceMembershipStore(dynamodb);
+    // No `runActivity`: runs are not on the DAL yet, so deleting a routine only while it has no
+    // busy run, and the stranded-routine sweep, refuse to run here until a run store provides it.
     return createDynamoRoutineStore(dynamodb, {
       pausedSpaces: (ids) => spaces.pausedSpaces(ids),
+      spacesOf: (userId) => memberships.spacesOf(userId),
     });
   },
 });
@@ -46,7 +55,19 @@ registerStore(APPROVAL_RULE_STORE, {
 export function routineStoresFor(
   dal: Dal,
   env: Record<string, string | undefined> = process.env,
-): { routines: RoutineStore; approvalRules: ApprovalRuleStore } | undefined {
+):
+  | {
+      routines: RoutineStore;
+      approvalRules: ApprovalRuleStore;
+      bots: BotStore;
+      mainChats: MainChatStore;
+    }
+  | undefined {
   if (!dalRoutinesApprovalsEnabled(env)) return undefined;
-  return { routines: dal.store(ROUTINE_STORE), approvalRules: dal.store(APPROVAL_RULE_STORE) };
+  return {
+    routines: dal.store(ROUTINE_STORE),
+    approvalRules: dal.store(APPROVAL_RULE_STORE),
+    bots: dal.store(BOT_STORE),
+    mainChats: dal.store(MAIN_CHAT_STORE),
+  };
 }

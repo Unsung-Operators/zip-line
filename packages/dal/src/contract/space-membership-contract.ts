@@ -31,6 +31,14 @@ export function describeSpaceMembershipContract(
       }
     }
 
+    it("lists the spaces a user belongs to, and none for someone who belongs to no space", () =>
+      withSpace(async ({ store, space, other, stranger }) => {
+        expect(await store.spacesOf(space.ownerId)).toContain(space.spaceId);
+        expect(await store.spacesOf(space.ownerId)).not.toContain(other.spaceId);
+        expect(await store.spacesOf(other.ownerId)).toContain(other.spaceId);
+        await expect(store.spacesOf(stranger)).resolves.toEqual([]);
+      }));
+
     it("returns a member's role, and nothing for someone who is not a member", () =>
       withSpace(async ({ store, space, stranger, missingSpaceId }) => {
         await expect(store.get({ spaceId: space.spaceId, userId: space.ownerId })).resolves.toEqual(
