@@ -17,6 +17,7 @@ import {
   ledgerPk,
   lotDueSk,
   lotSortKey,
+  NEVER,
   named,
   num,
   pad,
@@ -251,8 +252,8 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
       { pk: ledgerPk(org), sk: before.sk },
       {
         expression: `SET amountMicros = :am, availableMicros = :a, usedMicros = :u, expiredMicros = :x, expirySk = :es${
-          listed ? ", gsi1pk = :g1, gsi1sk = :g2" : ""
-        } ADD #v :one${listed ? "" : " REMOVE gsi1pk, gsi1sk"}`,
+          after.expiresAt !== before.expiresAt ? ", expiresAt = :ex" : ""
+        }${listed ? ", gsi1pk = :g1, gsi1sk = :g2" : ""} ADD #v :one${listed ? "" : " REMOVE gsi1pk, gsi1sk"}`,
         condition: "#v = :v",
         names: { "#v": "v" },
         values: {
@@ -261,6 +262,7 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
           ":u": after.usedMicros,
           ":x": after.expiredMicros,
           ":es": after.expirySk ?? null,
+          ...(after.expiresAt !== before.expiresAt ? { ":ex": after.expiresAt } : {}),
           ":one": 1,
           ":v": before.v,
           ...(listed
@@ -609,6 +611,26 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
             { filter: "availableMicros > :zero", limit: EXPIRE_BATCH },
           )
         ).map(toLot);
+        // A payment that got its period after it was granted keeps its key, which ranks it
+        // with the lots that never expire, so those are checked on the attribute.
+        if (due.length < EXPIRE_BATCH)
+          due.push(
+            ...(
+              await query(
+                organizationId,
+                "sk BETWEEN :from AND :to",
+                {
+                  ":from": `L#${NEVER}`,
+                  ":to": `L#${NEVER}$`,
+                  ":zero": 0,
+                  ":now": now.getTime(),
+                },
+                { filter: "availableMicros > :zero AND expiresAt <= :now" },
+              )
+            )
+              .map(toLot)
+              .slice(0, EXPIRE_BATCH - due.length),
+          );
         if (due.length === 0) return { expiredMicros: total };
         const writes = new DynamoWriteSet(handle.table);
         let batch = 0;

@@ -46,6 +46,28 @@ dbTests("operator model credit cap command", { timeout: 120_000 }, () => {
     }
   });
 
+  it("sets, reads and clears the cap through the ledger store by user id when the flags are dal", async () => {
+    const prisma = asSystem(db.prisma);
+    const userId = randomUUID();
+    await prisma.user.create({
+      data: { id: userId, name: "Fixture", email: `${userId}@example.test` },
+    });
+    const env = { ...process.env, CREDIT_WALLET_MODE: "dal", CREDIT_LEDGER_MODE: "dal" };
+    const viaStore = (...args: string[]) =>
+      run(process.execPath, ["--import", "tsx", "apps/api/src/cli/model-credit-cap.ts", ...args], {
+        env,
+      });
+    try {
+      expect((await viaStore("set", `id:${userId}`, "3.5")).stdout).toContain("Cap: $3.500000");
+      expect((await viaStore("status", `id:${userId}`)).stdout).toContain("Remaining: $3.500000");
+      // The Prisma path sees the same cap: the store wraps it on Postgres.
+      expect((await command("status", `id:${userId}`)).stdout).toContain("Cap: $3.500000");
+      expect((await viaStore("clear", `id:${userId}`)).stdout).toContain("Cap: none");
+    } finally {
+      await prisma.user.delete({ where: { id: userId } });
+    }
+  });
+
   it("rejects invalid amounts and accidental extra arguments", async () => {
     for (const args of [
       ["set", "fixture@example.test", "-2"],
