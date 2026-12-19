@@ -5,9 +5,12 @@ import {
   CreditsExhaustedError,
   syncCreditPurchasesOnLedger,
 } from "../billing/credit-ledger-store.js";
+import { describeUserCapContract } from "./credit-cap-contract.js";
 
-type Fixture = {
+export type Fixture = {
   store: CreditLedgerStore;
+  /** A fresh user id, unique per call (the user a per-user cap belongs to). */
+  newUser: () => Promise<string>;
   /** A fresh organization id, unique per call. */
   newOrganization: () => Promise<string>;
   /** The wallet balance of the organization (0 without a wallet). */
@@ -948,5 +951,6 @@ export function describeCreditLedgerContract(
         }
       });
     });
+    describeUserCapContract(withFixture, expectInvariant);
   });
 }

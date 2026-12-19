@@ -14,6 +14,7 @@ describeCreditLedgerContract(
     const wallets = createDynamoCreditWalletStore(handle);
     return {
       store: createDynamoCreditLedgerStore(handle),
+      newUser: async () => `user${randomUUID().replaceAll("-", "")}`,
       newOrganization: async () => `org${randomUUID().replaceAll("-", "")}`,
       balance: async (organizationId) => (await wallets.get(organizationId))?.balanceMicros ?? 0,
       reserveLotLimit: DYNAMO_CREDIT_RESERVE_LOT_LIMIT,
