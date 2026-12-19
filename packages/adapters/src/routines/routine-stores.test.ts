@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   approvalRulesOf,
   inboundRoutineCandidates,
@@ -37,6 +37,9 @@ beforeEach(() => {
   vi.resetAllMocks();
   useRoutineStores(undefined);
 });
+
+// The stores are module state; the unit project may share modules across files.
+afterEach(() => useRoutineStores(undefined));
 
 describe("routine reads without the stores", () => {
   it("run today's Prisma queries", async () => {
