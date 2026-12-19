@@ -233,7 +233,32 @@ export async function reserveModelCredits(
 ) {
   if (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0 || maxCostUsd > 10_000)
     throw new Error(MODEL_UNPRICED_FOR_CREDITS_ERROR);
-  const amountMicros = BigInt(Math.ceil(maxCostUsd * MICROS_PER_DOLLAR));
+  return reserveModelCreditMicros(
+    prisma,
+    organizationId,
+    BigInt(Math.ceil(maxCostUsd * MICROS_PER_DOLLAR)),
+    attribution,
+    now,
+  );
+}
+
+/** `reserveModelCredits` for an amount already in micro-dollars (the DAL credit ledger store). */
+export async function reserveModelCreditMicros(
+  prisma: PrismaClient,
+  organizationId: string,
+  amountMicros: bigint,
+  attribution?: {
+    callId?: string;
+    userId?: string;
+    spaceId?: string;
+    runId?: string;
+    provider?: string;
+    model?: string;
+    usage?: AgentUsage;
+  },
+  now = new Date(),
+) {
+  if (amountMicros <= 0n) throw new Error(MODEL_UNPRICED_FOR_CREDITS_ERROR);
   const callId = attribution?.callId ?? randomUUID();
   const source = `call:${callId}`;
   return prisma.$transaction(async (tx) => {
@@ -299,6 +324,23 @@ export async function settleModelCreditsTx(
 ) {
   if (costUsd === null) return;
   if (!Number.isFinite(costUsd) || costUsd < 0) throw new Error("Invalid model cost");
+  return settleModelCreditMicrosTx(
+    tx,
+    reservationId,
+    BigInt(Math.ceil(costUsd * MICROS_PER_DOLLAR)),
+    reconcile,
+    now,
+  );
+}
+
+/** `settleModelCreditsTx` for a final cost already in micro-dollars. */
+export async function settleModelCreditMicrosTx(
+  tx: Prisma.TransactionClient,
+  reservationId: string,
+  costMicros: bigint,
+  reconcile = false,
+  now = new Date(),
+) {
   const scope = await tx.modelCreditEntry.findUnique({ where: { id: reservationId } });
   if (!scope) return;
   await tx.$queryRaw`SELECT "organizationId" FROM model_credit_accounts WHERE "organizationId"=${scope.organizationId} FOR UPDATE`;
@@ -307,7 +349,7 @@ export async function settleModelCreditsTx(
   await expireCreditLots(tx, scope.organizationId, now);
   const entry = await tx.modelCreditEntry.findUnique({ where: { id: reservationId } });
   if (!entry || (!entry.pending && !reconcile)) return;
-  const amountMicros = -BigInt(Math.ceil(costUsd * MICROS_PER_DOLLAR));
+  const amountMicros = -costMicros;
   if (!entry.pending && amountMicros === entry.amountMicros) return;
   let allocations = storedCreditAllocations(entry);
   const difference = amountMicros - entry.amountMicros;
@@ -390,12 +432,56 @@ export async function expireModelCredits(
   organizationId: string,
   now = new Date(),
 ) {
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "organizationId" FROM model_credit_accounts WHERE "organizationId"=${organizationId} FOR UPDATE`;
     const account = await tx.modelCreditAccount.findUnique({ where: { organizationId } });
-    if (!account) return;
+    if (!account) return 0n;
     await prepareCreditLots(tx, organizationId, now);
+    // What the preparation itself expired is counted too: it runs the same expiry.
+    return expireCreditLots(tx, organizationId, now);
+  });
+}
+
+/**
+ * A purchase or grant of `amountMicros` that lapses at `expiresAt` (null: never), idempotent on
+ * `source`. Returns the lot id, which is its entry's id. The DAL credit ledger store's `addLot`.
+ */
+export async function addModelCreditLot(
+  prisma: PrismaClient,
+  organizationId: string,
+  input: { source: string; amountMicros: bigint; expiresAt: Date | null },
+  now = new Date(),
+) {
+  if (input.amountMicros <= 0n) throw new Error("Invalid credit amount");
+  await creditAccount(prisma, organizationId);
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "organizationId" FROM model_credit_accounts WHERE "organizationId"=${organizationId} FOR UPDATE`;
+    const existing = await tx.modelCreditEntry.findUnique({ where: { source: input.source } });
+    if (existing) {
+      if (existing.organizationId !== organizationId)
+        throw new Error("Credit source belongs to another account");
+      return existing.id;
+    }
+    const withheldMicros = await prepareCreditLots(tx, organizationId, now);
     await expireCreditLots(tx, organizationId, now);
+    const entry = await tx.modelCreditEntry.create({
+      data: { source: input.source, organizationId, amountMicros: input.amountMicros },
+    });
+    await tx.modelCreditAccount.update({
+      where: { organizationId },
+      data: { balanceMicros: { increment: input.amountMicros } },
+    });
+    await tx.modelCreditLot.create({
+      data: {
+        id: entry.id,
+        organizationId,
+        amountMicros: input.amountMicros,
+        availableMicros: input.amountMicros,
+        expiresAt: input.expiresAt,
+      },
+    });
+    await syncLotBalance(tx, organizationId, withheldMicros);
+    return entry.id;
   });
 }
 

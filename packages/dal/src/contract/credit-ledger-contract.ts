@@ -1,0 +1,532 @@
+import { describe, expect, it } from "vitest";
+import type { CreditLedgerStore } from "../billing/credit-ledger-store.js";
+import {
+  CreditLedgerFragmentedError,
+  CreditsExhaustedError,
+} from "../billing/credit-ledger-store.js";
+
+type Fixture = {
+  store: CreditLedgerStore;
+  /** A fresh organization id, unique per call. */
+  newOrganization: () => Promise<string>;
+  /** The wallet balance of the organization (0 without a wallet). */
+  balance: (organizationId: string) => Promise<number>;
+  /**
+   * The number of lots a single reserve can span, when the backend has a limit (DynamoDB: one
+   * transaction); null when it has none. The only declared difference between backends.
+   */
+  reserveLotLimit: number | null;
+  cleanup?: () => Promise<void>;
+};
+
+const HOUR = 3_600_000;
+const pause = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The behaviour every `CreditLedgerStore` backend must have. */
+export function describeCreditLedgerContract(
+  name: string,
+  setup: () => Promise<Fixture>,
+  enabled = true,
+) {
+  describe.skipIf(!enabled)(`CreditLedgerStore contract: ${name}`, () => {
+    async function withFixture(test: (f: Fixture & { org: string }) => Promise<void>) {
+      const fixture = await setup();
+      try {
+        await test({ ...fixture, org: await fixture.newOrganization() });
+      } finally {
+        await fixture.cleanup?.();
+      }
+    }
+
+    /** The wallet balance always equals the sum of the open lots. */
+    async function expectInvariant(f: Fixture, org: string) {
+      const lots = await f.store.listLots(org);
+      const open = lots.reduce((sum, lot) => sum + lot.availableMicros, 0);
+      expect(await f.balance(org)).toBe(open);
+      for (const lot of lots)
+        expect(lot.availableMicros + lot.usedMicros + lot.expiredMicros).toBe(lot.amountMicros);
+    }
+
+    const lotOf = async (f: Fixture, org: string, lotId: string) => {
+      const lot = (await f.store.listLots(org)).find((candidate) => candidate.id === lotId);
+      if (!lot) throw new Error(`no lot ${lotId}`);
+      return lot;
+    };
+
+    it("reserves from the earliest-expiring lot first, then by creation", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const now = Date.now();
+        const later = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:later`,
+          amountMicros: 100,
+          expiresAt: new Date(now + 2 * HOUR),
+        });
+        await pause();
+        const never = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:never`,
+          amountMicros: 100,
+          expiresAt: null,
+        });
+        await pause();
+        const soon = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:soon`,
+          amountMicros: 100,
+          expiresAt: new Date(now + HOUR),
+        });
+        await pause();
+        const soonToo = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:soon-too`,
+          amountMicros: 100,
+          expiresAt: new Date(now + HOUR),
+        });
+        expect(await f.balance(org)).toBe(400);
+
+        await store.reserve({ organizationId: org, amountMicros: 250, callId: `call-${org}` });
+
+        expect((await lotOf(f, org, soon.lotId)).usedMicros).toBe(100);
+        expect((await lotOf(f, org, soonToo.lotId)).usedMicros).toBe(100);
+        expect((await lotOf(f, org, later.lotId)).usedMicros).toBe(50);
+        expect((await lotOf(f, org, never.lotId)).usedMicros).toBe(0);
+        expect(await f.balance(org)).toBe(150);
+        // listLots is the allocation order.
+        expect((await store.listLots(org)).map((lot) => lot.id)).toEqual([
+          soon.lotId,
+          soonToo.lotId,
+          later.lotId,
+          never.lotId,
+        ]);
+        await expectInvariant(f, org);
+      }));
+
+    it("refuses a short balance and changes nothing", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 100,
+          expiresAt: null,
+        });
+        const entries = (await store.listEntries(org)).length;
+        await expect(
+          store.reserve({ organizationId: org, amountMicros: 101, callId: `call-${org}` }),
+        ).rejects.toBeInstanceOf(CreditsExhaustedError);
+        expect(await f.balance(org)).toBe(100);
+        expect((await store.listEntries(org)).length).toBe(entries);
+        expect((await store.listLots(org))[0]).toMatchObject({
+          availableMicros: 100,
+          usedMicros: 0,
+        });
+        // An organization with no wallet at all is just as exhausted.
+        const empty = await f.newOrganization();
+        await expect(
+          store.reserve({ organizationId: empty, amountMicros: 1, callId: `call-${empty}` }),
+        ).rejects.toBeInstanceOf(CreditsExhaustedError);
+        await expectInvariant(f, org);
+      }));
+
+    it("does not reserve lapsed credits", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 100,
+          expiresAt: new Date(Date.now() + HOUR),
+        });
+        await expect(
+          store.reserve({
+            organizationId: org,
+            amountMicros: 10,
+            callId: `call-${org}`,
+            now: new Date(Date.now() + 2 * HOUR),
+          }),
+        ).rejects.toBeInstanceOf(CreditsExhaustedError);
+      }));
+
+    it("reserves once per call id and rejects a changed call", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 1_000,
+          expiresAt: null,
+        });
+        const callId = `call-${org}`;
+        const attribution = {
+          userId: "user-1",
+          spaceId: "space-1",
+          provider: "p",
+          model: "m",
+          usage: { tokens: 3 },
+        };
+        const first = await store.reserve({
+          organizationId: org,
+          amountMicros: 300,
+          callId,
+          attribution,
+        });
+        const again = await store.reserve({
+          organizationId: org,
+          amountMicros: 300,
+          callId,
+          attribution,
+        });
+        expect(again.reservationId).toBe(first.reservationId);
+        expect(await f.balance(org)).toBe(700);
+
+        await expect(
+          store.reserve({
+            organizationId: org,
+            amountMicros: 300,
+            callId,
+            attribution: { ...attribution, userId: "user-2" },
+          }),
+        ).rejects.toThrow("Model call attribution changed");
+        await expect(
+          store.reserve({
+            organizationId: org,
+            amountMicros: 300,
+            callId,
+            attribution: { ...attribution, usage: { tokens: 4 } },
+          }),
+        ).rejects.toThrow("Model call funding snapshot changed");
+
+        const other = await f.newOrganization();
+        await store.addLot({
+          organizationId: other,
+          source: `grant:${other}`,
+          amountMicros: 1_000,
+          expiresAt: null,
+        });
+        await expect(
+          store.reserve({ organizationId: other, amountMicros: 1, callId }),
+        ).rejects.toThrow("belongs to another account");
+
+        expect(await store.getEntry(first.reservationId)).toMatchObject({
+          organizationId: org,
+          callId,
+          pending: true,
+          amountMicros: -300,
+          source: `call:${callId}`,
+          attribution: { userId: "user-1", spaceId: "space-1", provider: "p", model: "m" },
+        });
+        expect(await f.balance(org)).toBe(700);
+        await expectInvariant(f, org);
+      }));
+
+    it("settles a lower cost back to the lots that funded it, newest allocation first", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const soon = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:soon`,
+          amountMicros: 100,
+          expiresAt: new Date(Date.now() + HOUR),
+        });
+        await pause();
+        const never = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:never`,
+          amountMicros: 500,
+          expiresAt: null,
+        });
+        const { reservationId } = await store.reserve({
+          organizationId: org,
+          amountMicros: 300,
+          callId: `call-${org}`,
+        });
+        expect(await f.balance(org)).toBe(300);
+
+        await store.settle(reservationId, 150);
+        expect((await lotOf(f, org, never.lotId)).usedMicros).toBe(50);
+        expect((await lotOf(f, org, soon.lotId)).usedMicros).toBe(100);
+        expect(await f.balance(org)).toBe(450);
+        expect(await store.getEntry(reservationId)).toMatchObject({
+          pending: false,
+          amountMicros: -150,
+        });
+
+        // Settling again is a no-op, and so is a different cost without `reconcile`.
+        await store.settle(reservationId, 150);
+        await store.settle(reservationId, 10);
+        expect(await f.balance(org)).toBe(450);
+        expect(await store.getEntry(reservationId)).toMatchObject({ amountMicros: -150 });
+        await expectInvariant(f, org);
+
+        // A reconciliation may change a settled cost.
+        await store.settle(reservationId, 200, { reconcile: true });
+        expect(await store.getEntry(reservationId)).toMatchObject({ amountMicros: -200 });
+        expect(await f.balance(org)).toBe(400);
+        await expectInvariant(f, org);
+      }));
+
+    it("settles a higher cost by taking more, and keeps a hold without a cost", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 1_000,
+          expiresAt: null,
+        });
+        const held = await store.reserve({
+          organizationId: org,
+          amountMicros: 100,
+          callId: `held-${org}`,
+        });
+        await store.settle(held.reservationId, null);
+        expect(await store.getEntry(held.reservationId)).toMatchObject({
+          pending: true,
+          amountMicros: -100,
+        });
+        expect(await f.balance(org)).toBe(900);
+
+        await store.settle(held.reservationId, 250);
+        expect(await store.getEntry(held.reservationId)).toMatchObject({
+          pending: false,
+          amountMicros: -250,
+        });
+        expect(await f.balance(org)).toBe(750);
+        await store.settle("no-such-reservation", 1);
+        await expectInvariant(f, org);
+      }));
+
+    it("does not return expired value to a lapsed lot", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const soon = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:soon`,
+          amountMicros: 100,
+          expiresAt: new Date(Date.now() + HOUR),
+        });
+        await pause();
+        const never = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:never`,
+          amountMicros: 100,
+          expiresAt: null,
+        });
+        const { reservationId } = await store.reserve({
+          organizationId: org,
+          amountMicros: 150,
+          callId: `call-${org}`,
+        });
+        expect(await f.balance(org)).toBe(50);
+
+        await store.settle(reservationId, 0, { now: new Date(Date.now() + 2 * HOUR) });
+        expect(await lotOf(f, org, soon.lotId)).toMatchObject({
+          availableMicros: 0,
+          expiredMicros: 100,
+          usedMicros: 0,
+        });
+        expect(await lotOf(f, org, never.lotId)).toMatchObject({
+          availableMicros: 100,
+          usedMicros: 0,
+        });
+        expect(await f.balance(org)).toBe(100);
+        await expectInvariant(f, org);
+      }));
+
+    it("adds a lot once per source", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const input = {
+          organizationId: org,
+          source: `purchase:${org}`,
+          amountMicros: 500,
+          expiresAt: null,
+        };
+        const first = await store.addLot(input);
+        const again = await store.addLot(input);
+        expect(again.lotId).toBe(first.lotId);
+        expect(await f.balance(org)).toBe(500);
+        expect(await store.listLots(org)).toHaveLength(1);
+        expect(await store.getEntry(first.lotId)).toMatchObject({
+          organizationId: org,
+          source: `purchase:${org}`,
+          amountMicros: 500,
+          pending: false,
+        });
+        const other = await f.newOrganization();
+        await expect(store.addLot({ ...input, organizationId: other })).rejects.toThrow(
+          "belongs to another account",
+        );
+        await expect(
+          store.addLot({ ...input, source: `x:${org}`, amountMicros: 0 }),
+        ).rejects.toThrow();
+        await expectInvariant(f, org);
+      }));
+
+    it("expires due lots and leaves the others", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const now = Date.now();
+        const due = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:due`,
+          amountMicros: 100,
+          expiresAt: new Date(now + HOUR),
+        });
+        const later = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:later`,
+          amountMicros: 100,
+          expiresAt: new Date(now + 3 * HOUR),
+        });
+        const never = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:never`,
+          amountMicros: 100,
+          expiresAt: null,
+        });
+        // The soonest lot funds a call first, so only its remainder can expire.
+        await store.reserve({ organizationId: org, amountMicros: 30, callId: `call-${org}` });
+
+        const expiry = new Date(now + 2 * HOUR);
+        expect(await store.expire(org, expiry)).toEqual({ expiredMicros: 70 });
+        expect(await lotOf(f, org, due.lotId)).toMatchObject({
+          availableMicros: 0,
+          expiredMicros: 70,
+          usedMicros: 30,
+        });
+        expect(await lotOf(f, org, later.lotId).then((l) => l.availableMicros)).toBe(100);
+        expect(await lotOf(f, org, never.lotId).then((l) => l.availableMicros)).toBe(100);
+        expect(await f.balance(org)).toBe(200);
+        expect(await store.expire(org, expiry)).toEqual({ expiredMicros: 0 });
+
+        const entries = await store.listEntries(org);
+        expect(entries.find((e) => e.source === `expiry:${due.lotId}`)?.amountMicros).toBe(-70);
+        await expectInvariant(f, org);
+      }));
+
+    it("lists entries newest first, with a limit and a cursor", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 1_000,
+          expiresAt: null,
+        });
+        await pause();
+        const first = await store.reserve({
+          organizationId: org,
+          amountMicros: 10,
+          callId: `a-${org}`,
+        });
+        await pause();
+        const second = await store.reserve({
+          organizationId: org,
+          amountMicros: 20,
+          callId: `b-${org}`,
+        });
+        const all = await store.listEntries(org);
+        expect(all.map((e) => e.id).slice(0, 2)).toEqual([
+          second.reservationId,
+          first.reservationId,
+        ]);
+        expect(all).toHaveLength(3);
+        expect(await store.listEntries(org, { limit: 1 })).toHaveLength(1);
+        const older = await store.listEntries(org, { before: all[0]!.createdAt });
+        expect(older.map((e) => e.id)).not.toContain(second.reservationId);
+        expect(older.map((e) => e.id)).toContain(first.reservationId);
+      }));
+
+    it("never overspends under parallel reserves", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:a`,
+          amountMicros: 600,
+          expiresAt: new Date(Date.now() + HOUR),
+        });
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:b`,
+          amountMicros: 400,
+          expiresAt: null,
+        });
+        const results = await Promise.allSettled(
+          Array.from({ length: 8 }, (_, i) =>
+            store.reserve({ organizationId: org, amountMicros: 300, callId: `race-${org}-${i}` }),
+          ),
+        );
+        const ok = results.filter((r) => r.status === "fulfilled");
+        expect(ok).toHaveLength(3);
+        for (const r of results)
+          if (r.status === "rejected") expect(r.reason).toBeInstanceOf(CreditsExhaustedError);
+        expect(await f.balance(org)).toBe(100);
+        await expectInvariant(f, org);
+      }));
+
+    it("keeps the balance exact when a reserve races an expiry", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const now = Date.now();
+        const lot = await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 500,
+          expiresAt: new Date(now + HOUR),
+        });
+        const [reserved] = await Promise.allSettled([
+          store.reserve({
+            organizationId: org,
+            amountMicros: 200,
+            callId: `call-${org}`,
+            now: new Date(now),
+          }),
+          store.expire(org, new Date(now + 2 * HOUR)),
+        ]);
+        if (reserved.status === "rejected")
+          expect(reserved.reason).toBeInstanceOf(CreditsExhaustedError);
+        const after = await lotOf(f, org, lot.lotId);
+        expect(after.availableMicros).toBe(0);
+        expect(after.usedMicros + after.expiredMicros).toBe(500);
+        expect(await f.balance(org)).toBe(0);
+        await expectInvariant(f, org);
+      }));
+
+    it("handles a reservation spanning many lots as its backend allows", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const count = (f.reserveLotLimit ?? 40) + 1;
+        for (let i = 0; i < count; i++)
+          await store.addLot({
+            organizationId: org,
+            source: `grant:${org}:${i}`,
+            amountMicros: 1,
+            expiresAt: null,
+          });
+        const reserve = store.reserve({
+          organizationId: org,
+          amountMicros: count,
+          callId: `call-${org}`,
+        });
+        if (f.reserveLotLimit === null) {
+          await reserve;
+          expect(await f.balance(org)).toBe(0);
+        } else {
+          await expect(reserve).rejects.toBeInstanceOf(CreditLedgerFragmentedError);
+          // Nothing was written, and a smaller reservation still works.
+          expect(await f.balance(org)).toBe(count);
+          await store.reserve({
+            organizationId: org,
+            amountMicros: f.reserveLotLimit,
+            callId: `small-${org}`,
+          });
+          expect(await f.balance(org)).toBe(1);
+        }
+        await expectInvariant(f, org);
+      }));
+  });
+}

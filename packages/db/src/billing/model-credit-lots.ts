@@ -253,6 +253,7 @@ export async function setExpiredCredits(tx: Tx, lotId: string, expiredMicros: bi
 }
 
 export async function expireCreditLots(tx: Tx, organizationId: string, now: Date) {
+  let expired = 0n;
   const lots = await tx.modelCreditLot.findMany({
     where: { organizationId, expiresAt: { lte: now }, availableMicros: { gt: 0n } },
   });
@@ -263,7 +264,9 @@ export async function expireCreditLots(tx: Tx, organizationId: string, now: Date
       data: { availableMicros: 0n, expiredMicros },
     });
     await setExpiredCredits(tx, lot.id, expiredMicros);
+    expired += lot.availableMicros;
   }
+  return expired;
 }
 
 /** Spend expiring credits first, preserving purchased top-ups. Undefined time also covers legacy debits. */

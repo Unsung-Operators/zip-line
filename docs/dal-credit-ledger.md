@@ -1,6 +1,6 @@
 # Credit ledger on the DAL (D7, #26, part 3)
 
-Status: design note for the draft PR; the implementation lands in this PR's follow-up commits.
+Status: implemented in this PR (Postgres and DynamoDB stores, shared contract tests). "As built" below lists where the code differs from the first design.
 
 The ledger is the model-credit entries (purchases, reservations, settlements, expiry), the lots that carry each grant's expiry, and the reservation flow that moves the wallet balance. Today it is `packages/db/src/billing/model-credits.ts` and `model-credit-lots.ts` on Prisma, with `FOR UPDATE` on `model_credit_accounts` and triggers that journal every change into `billing_audit_events`. The wallet's funding fields moved in part 2 (`CreditWalletStore`, #79); this part moves the money.
 
@@ -28,13 +28,12 @@ Additive only. The Postgres store wraps the existing tables and functions, so no
 
 Single main table, no new GSI. Everything of one organization shares one partition so a reservation can read its lots with one consistent `Query` and write them in one transaction.
 
-| Item            | `pk`                     | `sk`                                   | Notes                                                                                                                               |
-| --------------- | ------------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Wallet (part 2) | `SYS#CreditWallet#<org>` | `#`                                    | `balanceMicros`, `v`; the only balance.                                                                                             |
-| Entry           | `SYS#CreditLedger#<org>` | `E#<entryId>`                          | amount (negative for spend), `pending`, `source`, `callId`, attribution, `allocations` (lot sort key and amount), `v`, `createdAt`. |
-| Source pointer  | `SYS#CreditLedger#<org>` | `S#<source>`                           | `entryId`; written with `attribute_not_exists(pk)`, so `source` and `callId` stay unique as the Postgres unique indexes make them.  |
-| Lot             | `SYS#CreditLedger#<org>` | `L#<expiryRank>#<createdAtMs>#<lotId>` | `amountMicros`, `availableMicros`, `usedMicros`, `expiredMicros`, `expiresAt`, `v`.                                                 |
-| Journal event   | `SYS#CreditLedger#<org>` | `A#<source>`                           | Replaces the Postgres triggers: written in the same transaction as the change it records.                                           |
+| Item            | `pk`                        | `sk`                                   | Notes                                                                                                                                                                             |
+| --------------- | --------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wallet (part 2) | `SYS#CreditWallet#<org>`    | `#`                                    | `balanceMicros`, `v`; the only balance.                                                                                                                                           |
+| Entry           | `SYS#CreditLedger#<org>`    | `E#<entryId>`                          | amount (negative for spend), `pending`, `source`, `callId`, attribution, `allocations` (lot sort key and amount), `v`, `createdAt`.                                               |
+| Source pointer  | `SYS#CreditSource#<source>` | `#`                                    | `organizationId`, `entryId`; written with `attribute_not_exists(pk)`, so `source` (and `call:<callId>`) stays unique across organizations as the Postgres unique indexes make it. |
+| Lot             | `SYS#CreditLedger#<org>`    | `L#<expiryRank>#<createdAtMs>#<lotId>` | `amountMicros`, `availableMicros`, `usedMicros`, `expiredMicros`, `expiresAt`, `v`.                                                                                               |
 
 `expiryRank` is the expiry in epoch milliseconds, zero padded to 15 digits, and `999999999999999` for a lot that never expires. A forward `Query` over `L#` therefore returns lots in exactly the Postgres allocation order (expiry ascending with nulls last, then created, then id). The lots due at `now` are the contiguous range `L#000...` to `L#<rank(now)>~`, so expiry needs no filter scan. A lot's expiry is part of its key; changing it (`resizeCreditLot` with a new expiry) is a delete and put in one transaction.
 
@@ -63,7 +62,7 @@ Postgres holds `FOR UPDATE` on the account row. DynamoDB has no row lock, so eve
 8. Concurrency: N parallel reserves for a balance that fits K of them succeed exactly K times and the balance never goes negative; parallel reserve and expire on the same lot never double count (balance equals the sum of available lots afterwards).
 9. Invariant check after every case: wallet balance equals the sum of open lots.
 10. Fragmentation: more lots than a transaction holds gives `CreditLedgerFragmentedError` on DynamoDB (the Postgres case asserts the success path; the divergence is declared in the contract options).
-11. Journal: every change leaves one event with the amount and source.
+11. Listing: entries come newest first with a limit and a `before` cursor; `getEntry` finds purchases, reservations and `expiry:<lot>` entries.
 
 Plus unit tests for the key builders (`expiryRank` ordering, null expiry last).
 
@@ -73,5 +72,14 @@ Flag off by default, so merging changes nothing. `dal` is tried on a non-product
 
 ## Open questions
 
-- Reserve cap per transaction (45 lots proposed): enough for the lot counts seen in production?
+- Reserve cap per transaction (90 lots as built; expiry batches 45): enough for the lot counts seen in production?
 - Disputes and refunds as a part 4, or fold them in here?
+
+## As built
+
+- **Ids.** A DynamoDB entry id is `<org>|<createdMs>|<local id>`, so `getEntry` and `settle` need no index: the organization and the sort key `E#<createdMs>#<local id>` come out of the id. Entries therefore list newest first with one backwards `Query`. A lot's id is its purchase entry's id, as in Postgres. The call id and the source are looked up through the global pointer, so a repeated call finds its reservation.
+- **Concurrency control.** Lots and entries carry `v`; every lot or entry a transaction rewrites is conditional on the `v` it read. The wallet is moved with `ADD` (and `balanceMicros >= :amount` for a reserve), so the balance equals the sum of open lots by construction: it changes by exactly the change in `availableMicros` of the lots in the same transaction.
+- **Reserve** puts the wallet update, the pointer, the entry and each touched lot (3 plus lots, at most 90 lots, `CreditLedgerFragmentedError` beyond). **Settle** returns newest allocation first, takes more from the open lots, and expires value returned to a lapsed lot at once (its `expiry:<lot>` entry is updated in the same transaction). **Expire** reads the due key range and writes 45 lots per transaction, each with its expiry entry.
+- **Journal.** No separate journal item is written yet: the entries are the record, and the Postgres triggers keep journalling Postgres. The journal returns with the billing audit part (the contract case for it is dropped).
+- **Postgres.** The store calls the existing account lock, allocation and expiry code through micro-dollar entry points added next to the USD ones in `packages/db/src/billing/model-credits.ts` (`reserveModelCreditMicros`, `settleModelCreditMicrosTx`, `addModelCreditLot`); the USD functions delegate to them, so legacy behaviour is unchanged. `expireModelCredits` now returns the micros it expired. No migration.
+- **Flag.** `CREDIT_LEDGER_MODE=dal` makes `apps/api` resolve the store at startup and refuses it without `CREDIT_WALLET_MODE=dal`. The callers (model-credit observer, paid-service tools, usage settlement) still use the Prisma functions; moving them onto the store is the next part.

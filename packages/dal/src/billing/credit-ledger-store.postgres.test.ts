@@ -1,0 +1,59 @@
+import { randomUUID } from "node:crypto";
+import { asSystem, createDb, runAsSystem } from "@rakazo/db";
+import { afterAll } from "vitest";
+import { describeCreditLedgerContract } from "../contract/credit-ledger-contract.js";
+import { createPostgresCreditLedgerStore } from "./credit-ledger-store.postgres.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+const enabled = Boolean(process.env.VERIFY_DATABASE && databaseUrl);
+let db: ReturnType<typeof createDb> | undefined;
+const created: string[] = [];
+
+afterAll(async () => {
+  if (!db) return;
+  const { prisma } = db;
+  await runAsSystem("remove credit ledger fixtures", () =>
+    asSystem(prisma).organization.deleteMany({ where: { id: { in: created } } }),
+  );
+  await prisma.$disconnect();
+  await db.pool.end();
+});
+
+describeCreditLedgerContract(
+  "postgres",
+  async () => {
+    db ??= createDb(databaseUrl!);
+    const { prisma } = db;
+    const inner = createPostgresCreditLedgerStore(prisma);
+    // Billing moves credits across spaces, so it runs as the system.
+    const system = <T>(fn: () => Promise<T>) => runAsSystem("credit ledger store contract", fn);
+    return {
+      store: {
+        reserve: (input) => system(() => inner.reserve(input)),
+        settle: (id, cost, options) => system(() => inner.settle(id, cost, options)),
+        addLot: (input) => system(() => inner.addLot(input)),
+        expire: (org, now) => system(() => inner.expire(org, now)),
+        getEntry: (id) => system(() => inner.getEntry(id)),
+        listEntries: (org, options) => system(() => inner.listEntries(org, options)),
+        listLots: (org) => system(() => inner.listLots(org)),
+      },
+      newOrganization: async () => {
+        const id = `ledger-contract-${randomUUID()}`;
+        created.push(id);
+        await system(() =>
+          prisma.organization.create({
+            data: { id, name: "Ledger fixture", slug: id, createdAt: new Date() },
+          }),
+        );
+        return id;
+      },
+      balance: async (organizationId) =>
+        Number(
+          (await system(() => prisma.modelCreditAccount.findUnique({ where: { organizationId } })))
+            ?.balanceMicros ?? 0,
+        ),
+      reserveLotLimit: null,
+    };
+  },
+  enabled,
+);
