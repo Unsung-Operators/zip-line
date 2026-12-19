@@ -46,3 +46,5 @@ needs no `DATABASE_URL`; until then the serverless stack cannot run without a Po
 ## D1 progress
 
 - `RunRecordStore` (`docs/dal/d1-run-records.md`) exists for both backends. No caller uses it yet.
+- `createDynamoThreadEvents` (`docs/dal/d2-thread-events.md`): send, append, finalize and follow for a
+  chat turn. No caller selects it yet; steering is not covered.
