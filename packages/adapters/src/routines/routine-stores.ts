@@ -1,11 +1,14 @@
 import type { ActionApprovalRule } from "@rakazo/core";
 import type { ApprovalRuleStore, RoutineRecord, RoutineStore } from "@rakazo/dal";
-import type { PrismaClient } from "@rakazo/db";
+import type { InboundTarget, InboundTrigger, PrismaClient } from "@rakazo/db";
 import {
   approvalRuleOwner,
   createRoutineData,
   deleteRoutineById,
   findActorRoutineRow,
+  findInboundRoutineRows,
+  findRoutineRow,
+  inboundMemberThreadOwned,
   listActorRoutineRows,
   listApprovalRules,
   Prisma,
@@ -169,4 +172,55 @@ export async function deleteRoutineRow(
   if (stores.routines) return (await stores.routines.remove(spaceId, id)) !== undefined;
   await deleteRoutineById(prisma, id);
   return true;
+}
+
+type InboundDb = Pick<PrismaClient, "routine" | "bot">;
+
+/**
+ * The routines a delivery (webhook, GitHub, email, chat message) may start, newest edit first:
+ * active, set to this trigger, and the target person's own, or shared. With the RoutineStore the
+ * rows come from it and the one fact it cannot see (a member's routine counts only in that
+ * member's own private chat) is read from the bot; without, it is today's single query.
+ */
+export async function inboundRoutineCandidates(
+  prisma: InboundDb,
+  target: InboundTarget,
+  trigger: InboundTrigger,
+) {
+  const routines = stores.routines;
+  if (!routines) return findInboundRoutineRows(prisma, target, trigger);
+  const rows = (await routines.list({ spaceId: target.spaceId, botId: target.botId })).filter(
+    (row) => row.active && row.userId === target.userId && startsOn(row, trigger),
+  );
+  const ownChat = rows.some((row) => row.memberUserId !== null)
+    ? await inboundMemberThreadOwned(prisma, target)
+    : false;
+  return rows
+    .filter((row) => row.memberUserId === null || (row.memberUserId === target.userId && ownChat))
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+}
+
+function startsOn(row: RoutineRecord, trigger: InboundTrigger): boolean {
+  switch (trigger.kind) {
+    case "webhook":
+      return row.webhookEnabled;
+    case "github":
+      return row.githubEnabled;
+    case "message":
+      return row.messageProvider === trigger.provider;
+    case "email":
+      return row.emailSenders !== null && trigger.senders.includes(row.emailSenders);
+  }
+}
+
+/** One routine of the Space by id, whole, or null when it is gone (the RoutineStore when set). */
+export async function routineById(
+  prisma: Pick<PrismaClient, "routine">,
+  routine: { spaceId: string; id: string },
+): Promise<RoutineRow | null> {
+  if (stores.routines) {
+    const record = await stores.routines.get(routine.spaceId, routine.id);
+    return record ? asRow(record) : null;
+  }
+  return findRoutineRow(prisma, routine.id);
 }

@@ -280,6 +280,7 @@ export {
   createRoutineRow,
   deleteRoutineRow,
   findActorRoutine,
+  inboundRoutineCandidates,
   listActorRoutines,
   type RoutineStores,
   useRoutineStores,

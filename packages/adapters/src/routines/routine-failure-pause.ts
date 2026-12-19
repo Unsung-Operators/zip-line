@@ -2,6 +2,7 @@ import { isServerRunError, normalizeRunError } from "@rakazo/core";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import type { RoutineRunRef } from "./routine-backoff.js";
+import { routineById } from "./routine-stores.js";
 import { routineHomeThreadId } from "./routine-thread.js";
 import { postRoutineWatchMessage } from "./routine-watch.js";
 
@@ -20,7 +21,8 @@ type RoutineFailurePauseDeps = {
 /** The latest error when the owner's last runs of the active routine all failed alike, or null. */
 async function failingStreak(
   client: Prisma.TransactionClient,
-  run: RoutineRunRef,
+  run: RoutineRunRef & { spaceId: string },
+  read?: "store",
 ): Promise<{
   name: string;
   error: string;
@@ -31,18 +33,22 @@ async function failingStreak(
     memberUserId: string | null;
   };
 } | null> {
-  const routine = await client.routine.findUnique({
-    where: { id: run.routineId },
-    select: {
-      active: true,
-      userId: true,
-      name: true,
-      failurePausedAt: true,
-      threadId: true,
-      spaceId: true,
-      memberUserId: true,
-    },
-  });
+  // The unlocked first look may read the RoutineStore; the one under the row lock never does.
+  const routine =
+    read === "store"
+      ? await routineById(client, { spaceId: run.spaceId, id: run.routineId })
+      : await client.routine.findUnique({
+          where: { id: run.routineId },
+          select: {
+            active: true,
+            userId: true,
+            name: true,
+            failurePausedAt: true,
+            threadId: true,
+            spaceId: true,
+            memberUserId: true,
+          },
+        });
   if (!routine?.active || routine.userId !== run.userId) return null;
   const recent = await client.run.findMany({
     where: {
@@ -84,7 +90,10 @@ export async function pauseRoutineAfterRepeatedFailures(
   run: RoutineRunRef & { spaceId: string; botId: string },
   now = new Date(),
 ): Promise<void> {
-  const latest = await bestEffort("routine failure streak", failingStreak(deps.prisma, run));
+  const latest = await bestEffort(
+    "routine failure streak",
+    failingStreak(deps.prisma, run, "store"),
+  );
   if (!latest) return;
   // Under the routine's lock, so overlapping failures pause it and post the message once.
   const paused = await bestEffort(

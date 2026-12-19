@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
-import { storedRoutinesStartedBy } from "@rakazo/adapters";
+import { inboundRoutineCandidates, storedRoutinesStartedBy } from "@rakazo/adapters";
 import type { EventFieldValue, RoutineEvent } from "@rakazo/core";
 import { INBOUND_ROUTINE_MAX } from "@rakazo/core";
 import { spacePaused } from "@rakazo/db";
@@ -10,7 +10,6 @@ import { githubEventMetadataPrompt } from "../messaging/inbound-delivery.prompt.
 import type { WebhookDeps, WebhookSecretCache } from "./webhook-inbound.js";
 import {
   deliverWebhookEvent,
-  inboundRoutineOwnerWhere,
   loadWebhookTarget,
   parseWebhookPayload,
   WEBHOOK_MAX_BODY_BYTES,
@@ -262,28 +261,16 @@ export function mountGithubWebhookRoute(
       return c.json({ ok: true, ignored: true });
     }
 
-    const candidates = await deps.prisma.routine.findMany({
-      where: {
-        botId: target.bot.id,
+    const candidates = await inboundRoutineCandidates(
+      deps.prisma,
+      {
         spaceId: target.bot.spaceId,
-        // The delivery runs as the bot's creator, so only their own routines may ride on it.
-        ...inboundRoutineOwnerWhere(target.bot.userId, target.threadId),
-        active: true,
-        githubEnabled: true,
+        botId: target.bot.id,
+        userId: target.bot.userId,
+        threadId: target.threadId,
       },
-      select: {
-        id: true,
-        name: true,
-        prompt: true,
-        modelProvider: true,
-        modelId: true,
-        thinkingLevel: true,
-        eventFilters: true,
-        memberUserId: true,
-        threadMode: true,
-      },
-      orderBy: { updatedAt: "desc" },
-    });
+      { kind: "github" },
+    );
     if (candidates.length === 0) {
       return c.json({ ok: true, ignored: true });
     }

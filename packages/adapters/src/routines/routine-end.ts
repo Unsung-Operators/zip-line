@@ -9,6 +9,7 @@ import {
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import { postRoutineNotice, routineNoticeTarget } from "./routine-notice.js";
+import { routineById } from "./routine-stores.js";
 
 type RoutineTiming = { crons: string[]; watch: unknown };
 
@@ -118,7 +119,7 @@ async function deleteIfSpent(
   input: { spaceId: string; routineId: string; userId: string },
   oneShots: boolean,
 ): Promise<boolean> {
-  const routine = await deps.prisma.routine.findUnique({ where: { id: input.routineId } });
+  const routine = await routineById(deps.prisma, { spaceId: input.spaceId, id: input.routineId });
   if (!routine || routine.userId !== input.userId || routine.nextRunAt) return false;
   const oneShot =
     oneShots &&
