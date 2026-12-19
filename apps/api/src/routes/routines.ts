@@ -21,10 +21,12 @@ import {
   routineComputerFingerprint,
   routineEditChange,
   routineEdited,
+  routineEditStore,
   routineEndError,
   routineEnded,
   routineEndInZone,
   routineNoticeTarget,
+  routineRowOf,
   runBeforeEnd,
   stableStringify,
   validateMcpRoutineEvent,
@@ -596,8 +598,73 @@ export function routinesRoutes(ctx: RouterContext) {
               ...(endChanged ? { endsAt } : {}),
             },
           });
-        const write =
-          typeof computerPromptHash === "string"
+        const editStore = routineEditStore();
+        // The same write through the store: the snapshot fence, the archived-bot check and, for a
+        // fresh computer approval, the owner lock and pairing check are its options.
+        const writeThroughStore = async (
+          store: NonNullable<ReturnType<typeof routineEditStore>>,
+        ) => {
+          const patch = Object.fromEntries(
+            Object.entries({
+              name: input.name,
+              prompt: input.prompt,
+              crons: input.crons,
+              timezone: input.timezone,
+              active: input.active,
+              ...(input.active !== undefined ? { resumeOnRestore: false } : {}),
+              notify: input.notify,
+              inChat,
+              ...(input.historyControls !== undefined
+                ? { historyControls: normalizeHistoryControls(input.historyControls) ?? null }
+                : {}),
+              ...(input.threadMode !== undefined ? { threadMode: input.threadMode } : {}),
+              rememberItems: input.rememberItems,
+              ...(computerPromptHash === undefined ? {} : { computerPromptHash }),
+              webhookEnabled: input.webhookEnabled,
+              githubEnabled: input.githubEnabled,
+              messageProvider: input.messageProvider,
+              emailSenders: input.emailSenders,
+              eventFilters,
+              ...(touchesModel ? { modelProvider, modelId, thinkingLevel } : {}),
+              ...(input.watch === undefined ? {} : { watch: input.watch ?? null }),
+              ...(watchChanged && !sameMcpEvent && !sameRestockTarget ? { watchState: null } : {}),
+              ...(writesSchedule ? { nextRunAt } : {}),
+              ...(endChanged ? { endsAt } : {}),
+            }).filter(([, value]) => value !== undefined),
+          ) as Parameters<typeof store.update>[2];
+          const record = await store.update(context.actor.spaceId, existing.id, patch, {
+            requireActiveBot: true,
+            expect: {
+              updatedAt: existing.updatedAt,
+              ...(touchesModel
+                ? {
+                    modelProvider: existing.modelProvider,
+                    modelId: existing.modelId,
+                    thinkingLevel: existing.thinkingLevel,
+                  }
+                : {}),
+              ...(writesSchedule ? { nextRunAt: existing.nextRunAt } : {}),
+              ...(writesActive ? { active: existing.active } : {}),
+            },
+            ...(typeof computerPromptHash === "string"
+              ? {
+                  resetComputerPromptHash: true,
+                  beforeWrite: async () => {
+                    // Pairing checked again under the lock a device change takes.
+                    if (!(await deps.userDevices?.pairedSince(existing.userId))) {
+                      throw new ClientError("BAD_REQUEST", "This routine can't use your computer.");
+                    }
+                  },
+                }
+              : {}),
+          });
+          // The store reports a lost fence as no routine; the handler below tells them apart.
+          if (!record) throw Object.assign(new Error("Record not found"), { code: "P2025" });
+          return routineRowOf(record);
+        };
+        const write = editStore
+          ? writeThroughStore(editStore)
+          : typeof computerPromptHash === "string"
             ? deps.prisma.$transaction(async (tx) => {
                 // Pairing checked again under the lock a device change takes, so a computer
                 // paired or unpaired since the check above can't leave this approval standing.

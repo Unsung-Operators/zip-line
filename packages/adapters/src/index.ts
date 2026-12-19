@@ -283,6 +283,8 @@ export {
   inboundRoutineCandidates,
   listActorRoutines,
   type RoutineStores,
+  routineEditStore,
+  routineRowOf,
   useRoutineStores,
 } from "./routines/routine-stores.js";
 export {

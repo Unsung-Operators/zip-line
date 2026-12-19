@@ -293,3 +293,13 @@ export async function dueRoutinesPage(
       : {}),
   };
 }
+
+/** The store that routine edits write through, or undefined while `DAL_ROUTINES_APPROVALS` is off. */
+export function routineEditStore(): RoutineStore | undefined {
+  return stores.routines;
+}
+
+/** A store record as the row shape the routines API works with. */
+export function routineRowOf(record: RoutineRecord): RoutineRow {
+  return asRow(record);
+}
