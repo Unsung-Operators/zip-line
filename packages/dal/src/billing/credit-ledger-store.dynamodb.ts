@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { DYNAMO_TRANSACTION_ITEM_LIMIT, systemKey } from "../dynamodb/keys.js";
 import { DynamoWriteSet } from "../dynamodb/unit-of-work.js";
+import type { PurchaseContext } from "./credit-ledger-store.dynamodb.purchases.js";
+import { createPurchaseMethods } from "./credit-ledger-store.dynamodb.purchases.js";
 import type {
   CreditEntry,
   CreditEntryAttribution,
@@ -23,8 +25,8 @@ import { CreditLedgerFragmentedError, CreditsExhaustedError } from "./credit-led
 const LEDGER = "CreditLedger";
 const WALLET = "CreditWallet";
 const SOURCE = "CreditSource";
-const PURCHASE_READS = "CreditPurchaseRead";
-const ATTEMPTS = 12;
+export const PURCHASE_READS = "CreditPurchaseRead";
+export const ATTEMPTS = 12;
 const PAD = 15;
 const NEVER = "9".repeat(PAD);
 /** A reserve writes the wallet, the source pointer and the entry besides its lots. */
@@ -32,9 +34,9 @@ export const DYNAMO_CREDIT_RESERVE_LOT_LIMIT = DYNAMO_TRANSACTION_ITEM_LIMIT - 1
 /** Expiry writes a lot and an expiry entry per lot, plus the wallet. */
 const EXPIRE_BATCH = 45;
 
-type Item = Record<string, unknown>;
-type Allocation = { lotSk: string; lotId: string; amountMicros: number };
-type Lot = {
+export type Item = Record<string, unknown>;
+export type Allocation = { lotSk: string; lotId: string; amountMicros: number };
+export type Lot = {
   sk: string;
   id: string;
   organizationId: string;
@@ -48,11 +50,11 @@ type Lot = {
   v: number;
 };
 
-const pad = (ms: number) => String(Math.max(0, Math.floor(ms))).padStart(PAD, "0");
-const ledgerPk = (org: string) => systemKey(LEDGER, org);
+export const pad = (ms: number) => String(Math.max(0, Math.floor(ms))).padStart(PAD, "0");
+export const ledgerPk = (org: string) => systemKey(LEDGER, org);
 const walletKey = (org: string) => ({ pk: systemKey(WALLET, org), sk: "#" });
-const readsKey = (org: string) => ({ pk: systemKey(PURCHASE_READS, org), sk: "#" });
-const pointerKey = (source: string) => ({ pk: systemKey(SOURCE, source), sk: "#" });
+export const readsKey = (org: string) => ({ pk: systemKey(PURCHASE_READS, org), sk: "#" });
+export const pointerKey = (source: string) => ({ pk: systemKey(SOURCE, source), sk: "#" });
 /** The sort-key rank of an expiry: its epoch milliseconds, zero padded; the maximum for never. */
 export const creditLotRank = (expiresAt: Date | null) =>
   expiresAt ? pad(expiresAt.getTime()) : NEVER;
@@ -63,19 +65,19 @@ export const creditLotRank = (expiresAt: Date | null) =>
  * the item leaves the list, so the index only ever holds work that may be due.
  */
 const RECONCILE_INDEX = "SYS#CreditReconcile";
-const LOT_DUE_INDEX = "SYS#CreditLotDue";
+export const LOT_DUE_INDEX = "SYS#CreditLotDue";
 const reconcileIndex = (nextAt: number, id: string) => ({
   gsi1pk: RECONCILE_INDEX,
   gsi1sk: `${pad(nextAt)}#${id}`,
 });
-const lotDueSk = (rank: string, org: string, lotSk: string) => `${rank}#${org}#${lotSk}`;
-const lotSortKey = (expiresAt: number | null, createdAt: number, id: string) =>
+export const lotDueSk = (rank: string, org: string, lotSk: string) => `${rank}#${org}#${lotSk}`;
+export const lotSortKey = (expiresAt: number | null, createdAt: number, id: string) =>
   `L#${expiresAt === null ? NEVER : pad(expiresAt)}#${pad(createdAt)}#${id}`;
 
 /** `<org>|<createdMs>|<local>`: the organization and the sort key come out of the id itself. */
-const entryId = (org: string, createdAt: number, local: string) =>
+export const entryId = (org: string, createdAt: number, local: string) =>
   `${org}|${pad(createdAt)}|${local}`;
-function parseEntryId(id: string): { org: string; sk: string } | null {
+export function parseEntryId(id: string): { org: string; sk: string } | null {
   const first = id.indexOf("|");
   const second = first < 0 ? -1 : id.indexOf("|", first + 1);
   if (first <= 0 || second < 0) return null;
@@ -85,15 +87,15 @@ function parseEntryId(id: string): { org: string; sk: string } | null {
   };
 }
 
-const named = (error: unknown, name: string) => (error as { name?: string }).name === name;
-const clean = <T>(value: T): T => JSON.parse(JSON.stringify(value ?? null)) as T;
-const num = (value: unknown) => (typeof value === "number" ? value : 0);
+export const named = (error: unknown, name: string) => (error as { name?: string }).name === name;
+export const clean = <T>(value: T): T => JSON.parse(JSON.stringify(value ?? null)) as T;
+export const num = (value: unknown) => (typeof value === "number" ? value : 0);
 
 function checkMicros(value: number, label: string) {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid ${label}`);
 }
 
-function toLot(item: Item): Lot {
+export function toLot(item: Item): Lot {
   return {
     sk: item.sk as string,
     id: item.id as string,
@@ -380,6 +382,21 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
     return found;
   }
 
+  const purchaseContext: PurchaseContext = {
+    handle,
+    get,
+    pointer,
+    openLots,
+    allocate,
+    lotsOf,
+    send,
+    lostRace,
+    backoff,
+    expiryEntry,
+    lotUpdate,
+    walletAdd,
+  };
+
   return {
     journalled: false,
 
@@ -631,272 +648,7 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
       throw new Error("Credit grant lost too many races; try again.");
     },
 
-    async beginPurchaseRead(organizationId) {
-      const { UpdateCommand } = await import("@aws-sdk/lib-dynamodb");
-      const result = await handle.doc.send(
-        new UpdateCommand({
-          TableName: handle.table,
-          Key: readsKey(organizationId),
-          UpdateExpression: "SET #entity = :entity ADD started :one",
-          ExpressionAttributeNames: { "#entity": "entity" },
-          ExpressionAttributeValues: { ":entity": PURCHASE_READS, ":one": 1 },
-          ReturnValues: "UPDATED_NEW",
-        }),
-      );
-      return { read: num(result.Attributes?.started) };
-    },
-
-    async finishPurchaseRead(organizationId, read) {
-      const { UpdateCommand } = await import("@aws-sdk/lib-dynamodb");
-      try {
-        await handle.doc.send(
-          new UpdateCommand({
-            TableName: handle.table,
-            Key: readsKey(organizationId),
-            UpdateExpression: "SET #entity = :entity, applied = :read",
-            ConditionExpression: "attribute_not_exists(applied) OR applied < :read",
-            ExpressionAttributeNames: { "#entity": "entity" },
-            ExpressionAttributeValues: { ":entity": PURCHASE_READS, ":read": read },
-          }),
-        );
-      } catch (error) {
-        if (!named(error, "ConditionalCheckFailedException")) throw error;
-      }
-    },
-
-    async reconcilePurchase(organizationId, purchase, options = {}) {
-      const disputedCents = purchase.disputedCents ?? 0;
-      if (
-        !Number.isSafeInteger(purchase.amountCents) ||
-        purchase.amountCents < 0 ||
-        !Number.isSafeInteger(disputedCents) ||
-        disputedCents < 0
-      )
-        throw new Error("Invalid credit purchase");
-      if (organizationId.includes("|")) throw new Error("Invalid organization id");
-      const expiresAt = purchase.expiresAt === undefined ? undefined : new Date(purchase.expiresAt);
-      if (expiresAt && !Number.isFinite(expiresAt.getTime()))
-        throw new Error("Invalid credit expiration");
-      const { read } = options;
-      const now = (options.now ?? new Date()).getTime();
-      const org = organizationId;
-      const source = `purchase:${purchase.id}`;
-      for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-        if (read !== undefined && read < num((await get(readsKey(org)))?.applied))
-          return { grantedMicros: 0 };
-        const found = await pointer(org, source, "Credit purchase belongs to another account");
-        const entryItem = found
-          ? await get({ pk: ledgerPk(org), sk: parseEntryId(found.entryId as string)!.sk })
-          : undefined;
-        if (found && !entryItem) throw new Error("Credit purchase entry is missing");
-        if (read !== undefined && entryItem && read < num(entryItem.purchaseRead))
-          return { grantedMicros: 0 };
-
-        // Only what a dispute holds can come back; a refund or a lost dispute lowers the ceiling for good.
-        const ceiling = entryItem
-          ? num(entryItem.amountMicros) + num(entryItem.disputedMicros)
-          : undefined;
-        const paid = purchase.amountCents * 10_000;
-        const kept = ceiling !== undefined && ceiling < paid ? ceiling : paid;
-        const held = disputedCents * 10_000;
-        const amountMicros = held < kept ? kept - held : 0;
-        const disputedMicros = kept - amountMicros;
-        if (!entryItem && kept === 0) return { grantedMicros: 0 };
-
-        const writes = new DynamoWriteSet(handle.table);
-        if (read !== undefined)
-          writes.check(readsKey(org), {
-            expression: "attribute_not_exists(applied) OR applied <= :read",
-            values: { ":read": read },
-          });
-
-        if (!entryItem) {
-          const createdAt = Date.now();
-          const local = randomUUID();
-          const id = entryId(org, createdAt, local);
-          const expires = expiresAt ? expiresAt.getTime() : null;
-          const lotSk = lotSortKey(expires, createdAt, id);
-          // A purchase whose period has already ended lapses at once, as the expiry sweep would.
-          const lapsed = expires !== null && expires <= now;
-          const available = lapsed ? 0 : amountMicros;
-          writes.put(
-            { ...pointerKey(source), entity: "CreditSource", organizationId: org, entryId: id },
-            { expression: "attribute_not_exists(pk)" },
-          );
-          writes.put(
-            {
-              pk: ledgerPk(org),
-              sk: `E#${pad(createdAt)}#${local}`,
-              entity: "CreditEntry",
-              id,
-              organizationId: org,
-              source,
-              amountMicros,
-              disputedMicros,
-              pending: false,
-              attribution: {},
-              allocations: [],
-              lotSk,
-              ...(read === undefined ? {} : { purchaseRead: read }),
-              createdAt,
-              v: 1,
-            },
-            { expression: "attribute_not_exists(pk)" },
-          );
-          const lot: Lot = {
-            sk: lotSk,
-            id,
-            organizationId: org,
-            amountMicros,
-            availableMicros: available,
-            usedMicros: 0,
-            expiredMicros: lapsed ? amountMicros : 0,
-            expiresAt: expires,
-            createdAt,
-            v: 1,
-          };
-          if (lot.expiredMicros > 0) expiryEntry(writes, org, lot, lot.expiredMicros, createdAt);
-          writes.put(
-            {
-              pk: ledgerPk(org),
-              sk: lotSk,
-              entity: "CreditLot",
-              id,
-              organizationId: org,
-              amountMicros,
-              availableMicros: available,
-              usedMicros: 0,
-              expiredMicros: lot.expiredMicros,
-              expiresAt: expires ?? undefined,
-              expirySk: lot.expirySk,
-              ...(expires !== null && available > 0
-                ? { gsi1pk: LOT_DUE_INDEX, gsi1sk: lotDueSk(pad(expires), org, lotSk) }
-                : {}),
-              createdAt,
-              v: 1,
-            },
-            { expression: "attribute_not_exists(pk)" },
-          );
-          if (available > 0) walletAdd(writes, org, available);
-          try {
-            await send(writes, org);
-            return { grantedMicros: amountMicros };
-          } catch (error) {
-            if (!lostRace(error)) throw error;
-            await backoff(attempt);
-            continue;
-          }
-        }
-
-        const lotSk = entryItem.lotSk as string | undefined;
-        const lotItem = lotSk ? await get({ pk: ledgerPk(org), sk: lotSk }) : undefined;
-        if (!lotItem) throw new Error("Credit purchase lot is missing");
-        const lot = toLot(lotItem);
-        const delta = amountMicros - num(entryItem.amountMicros);
-        // A purchase's service period is fixed once granted: a later expiry is not applied here,
-        // because spent value refers to the lot by its expiry-ordered key.
-        if (delta === 0 && num(entryItem.disputedMicros) === disputedMicros)
-          return { grantedMicros: 0 };
-
-        const original = { ...lot };
-        const changed = new Map<string, { before: Lot; after: Lot }>();
-        const owedOf = (l: Lot) => Math.max(l.usedMicros + l.expiredMicros - l.amountMicros, 0);
-        const owedBefore = owedOf(lot);
-        lot.amountMicros = amountMicros;
-        const owedNow = owedOf(lot);
-        let available = Math.max(lot.amountMicros - lot.usedMicros - lot.expiredMicros, 0);
-        if (lot.expiresAt !== null && lot.expiresAt <= now) {
-          lot.expiredMicros += available;
-          available = 0;
-        }
-        lot.availableMicros = available;
-        let walletDelta = available - original.availableMicros;
-        changed.set(lot.sk, { before: original, after: lot });
-
-        // Spending a cut grant had already used is charged to other lots and remembered, so
-        // winning the dispute gives it back to those lots, each keeping its own expiry.
-        const charged = clean((entryItem.allocations ?? []) as Allocation[]);
-        if (owedNow > owedBefore) {
-          const others = (await openLots(org, now, owedNow - owedBefore)).filter(
-            (candidate) => candidate.sk !== lot.sk,
-          );
-          const before = new Map(others.map((other) => [other.sk, { ...other }]));
-          for (const taken of allocate(others, owedNow - owedBefore)) {
-            const same = charged.find((c) => c.lotSk === taken.lotSk);
-            if (same) same.amountMicros += taken.amountMicros;
-            else charged.push(taken);
-          }
-          for (const other of others) {
-            const was = before.get(other.sk)!;
-            if (was.usedMicros === other.usedMicros) continue;
-            walletDelta += other.availableMicros - was.availableMicros;
-            changed.set(other.sk, { before: was, after: other });
-          }
-        } else if (owedBefore > owedNow) {
-          let refund = owedBefore - owedNow;
-          const lots = await lotsOf(
-            org,
-            charged.map((c) => c.lotSk),
-          );
-          for (let i = charged.length - 1; i >= 0 && refund > 0; i--) {
-            const allocation = charged[i]!;
-            const stored = lots.get(allocation.lotSk);
-            if (!stored) continue;
-            const target = changed.get(allocation.lotSk)?.after ?? { ...stored };
-            const returned = Math.min(refund, allocation.amountMicros);
-            const availableBefore = target.availableMicros;
-            target.usedMicros -= returned;
-            let back = Math.max(target.amountMicros - target.usedMicros - target.expiredMicros, 0);
-            // Value returned to a lapsed lot is expired at once, never spendable again.
-            if (target.expiresAt !== null && target.expiresAt <= now) {
-              target.expiredMicros += back;
-              back = 0;
-            }
-            target.availableMicros = back;
-            walletDelta += back - availableBefore;
-            allocation.amountMicros -= returned;
-            refund -= returned;
-            changed.set(allocation.lotSk, {
-              before: changed.get(allocation.lotSk)?.before ?? stored,
-              after: target,
-            });
-          }
-        }
-
-        for (const { before, after } of changed.values()) {
-          if (after.expiredMicros !== before.expiredMicros)
-            expiryEntry(writes, org, after, after.expiredMicros, Date.now());
-          lotUpdate(writes, org, before, after);
-        }
-        writes.update(
-          { pk: ledgerPk(org), sk: parseEntryId(entryItem.id as string)!.sk },
-          {
-            expression:
-              "SET amountMicros = :amount, disputedMicros = :disputed, allocations = :allocations" +
-              `${read === undefined ? "" : ", purchaseRead = :read"} ADD #v :one`,
-            condition: "#v = :v",
-            names: { "#v": "v" },
-            values: {
-              ":amount": amountMicros,
-              ":disputed": disputedMicros,
-              ":allocations": charged.filter((c) => c.amountMicros > 0),
-              ":one": 1,
-              ":v": num(entryItem.v),
-              ...(read === undefined ? {} : { ":read": read }),
-            },
-          },
-        );
-        if (walletDelta !== 0) walletAdd(writes, org, walletDelta);
-        try {
-          await send(writes, org);
-          return { grantedMicros: 0 };
-        } catch (error) {
-          if (!lostRace(error)) throw error;
-          await backoff(attempt);
-        }
-      }
-      throw new Error("Credit purchase sync lost too many races; try again.");
-    },
+    ...createPurchaseMethods(purchaseContext),
 
     async expire(organizationId, now = new Date()) {
       let total = 0;

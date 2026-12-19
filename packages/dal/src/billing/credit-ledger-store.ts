@@ -43,7 +43,7 @@ export type CreditEntry = {
  * A payment as the billing provider lists it (the shape of `BillingCreditPurchase`). Cents become
  * micro-dollars at 10,000 per cent.
  */
-export type CreditPurchase = {
+type CreditPurchase = {
   /** Stable provider payment identity, kept through refunds and disputes. */
   readonly id: string;
   /** Paid net of refunds and lost disputes; a reduction is final. */
