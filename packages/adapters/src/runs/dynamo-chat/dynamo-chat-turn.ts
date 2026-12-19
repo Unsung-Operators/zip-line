@@ -109,7 +109,7 @@ function envModelResolver(
  * no tools, steering, checkpoints or continuations; a turn that needs them is not offered here.
  * Safe to call twice for one run: the second finds it held or finished and writes nothing.
  */
-export async function runDynamoChatTurn(
+async function runDynamoChatTurn(
   deps: DynamoChatTurnDeps,
   ref: { spaceId: string; runId: string },
 ): Promise<DynamoChatTurnOutcome> {
