@@ -12,6 +12,7 @@ x-app-environment: &app-environment # Runtime
   REALTIME_WS_SECRET:
   REALTIME_WS_SECRET_ARN:
   DYNAMODB_TABLE:
+  LAMBDA_RUN_SIZES:
   DB_POOL_MAX:
   DATA_DIR: /data
   ENCRYPTION_KEY:
