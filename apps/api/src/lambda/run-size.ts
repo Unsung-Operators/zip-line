@@ -19,8 +19,8 @@ export function requestedRunSize(
     .map((item) => item.trim())
     .filter(Boolean);
   if (list.length === 0) return { ok: true, size: undefined };
-  const raw =
-    new URL(request.url, "http://localhost").searchParams.get("size") ?? request.header("x-run-size");
+  const query = new URL(request.url, "http://localhost").searchParams.get("size");
+  const raw = query ?? request.header("x-run-size");
   if (!raw) return { ok: true, size: undefined };
   const size = raw.trim().toLowerCase();
   if (!(RUN_SIZES as readonly string[]).includes(size) || !list.includes(size)) {
