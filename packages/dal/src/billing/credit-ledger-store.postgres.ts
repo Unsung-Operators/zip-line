@@ -1,0 +1,151 @@
+import { MODEL_CREDITS_EXHAUSTED_ERROR } from "@rakazo/core";
+import type { Db } from "@rakazo/db";
+import {
+  addModelCreditLot,
+  creditAccount,
+  expireModelCredits,
+  reserveModelCreditMicros,
+  settleModelCreditMicrosTx,
+} from "@rakazo/db";
+import type {
+  CreditEntry,
+  CreditEntryAttribution,
+  CreditLedgerStore,
+  CreditLot,
+} from "./credit-ledger-store.js";
+import { CreditsExhaustedError } from "./credit-ledger-store.js";
+
+type EntryRow = {
+  id: string;
+  organizationId: string;
+  source: string;
+  amountMicros: bigint;
+  pending: boolean;
+  callId: string | null;
+  userId: string | null;
+  spaceId: string | null;
+  runId: string | null;
+  provider: string | null;
+  model: string | null;
+  usage: unknown;
+  createdAt: Date;
+};
+
+function toEntry(row: EntryRow): CreditEntry {
+  const attribution: Record<string, unknown> = {};
+  for (const field of ["userId", "spaceId", "runId", "provider", "model"] as const)
+    if (row[field] !== null) attribution[field] = row[field];
+  if (row.usage !== null) attribution.usage = row.usage;
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    source: row.source,
+    amountMicros: Number(row.amountMicros),
+    pending: row.pending,
+    callId: row.callId,
+    attribution: attribution as CreditEntryAttribution,
+    createdAt: row.createdAt,
+  };
+}
+
+const positive = (value: number, label: string) => {
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid ${label}`);
+  return BigInt(value);
+};
+
+/**
+ * Today's behaviour behind the interface: `model_credit_entries`, `model_credit_lots` and the
+ * account row, moved by the code in `packages/db/src/billing` (account lock, lot allocation,
+ * expiry, journal triggers). Amounts are micro-dollars, so no float conversion happens here.
+ */
+export function createPostgresCreditLedgerStore(prisma: Db): CreditLedgerStore {
+  return {
+    async reserve({ organizationId, amountMicros, callId, attribution, now }) {
+      // Callers ensure the wallet first; an organization with none is just an empty one.
+      await creditAccount(prisma, organizationId);
+      try {
+        const reservationId = await reserveModelCreditMicros(
+          prisma,
+          organizationId,
+          positive(amountMicros, "reservation amount"),
+          { ...attribution, callId } as Parameters<typeof reserveModelCreditMicros>[3],
+          now,
+        );
+        return { reservationId };
+      } catch (error) {
+        if ((error as Error).message === MODEL_CREDITS_EXHAUSTED_ERROR)
+          throw new CreditsExhaustedError();
+        throw error;
+      }
+    },
+
+    async settle(reservationId, costMicros, options = {}) {
+      if (costMicros === null) return;
+      if (!Number.isSafeInteger(costMicros) || costMicros < 0)
+        throw new Error("Invalid model cost");
+      await prisma.$transaction((tx) =>
+        settleModelCreditMicrosTx(
+          tx,
+          reservationId,
+          BigInt(costMicros),
+          options.reconcile ?? false,
+          options.now,
+        ),
+      );
+    },
+
+    async addLot({ organizationId, source, amountMicros, expiresAt, now }) {
+      const lotId = await addModelCreditLot(
+        prisma,
+        organizationId,
+        { source, amountMicros: positive(amountMicros, "credit amount"), expiresAt },
+        now,
+      );
+      return { lotId };
+    },
+
+    async expire(organizationId, now) {
+      return { expiredMicros: Number(await expireModelCredits(prisma, organizationId, now)) };
+    },
+
+    async getEntry(entryId) {
+      const row = await prisma.modelCreditEntry.findUnique({ where: { id: entryId } });
+      return row ? toEntry(row) : null;
+    },
+
+    async listEntries(organizationId, options = {}) {
+      const rows = await prisma.modelCreditEntry.findMany({
+        where: {
+          organizationId,
+          ...(options.before ? { createdAt: { lt: options.before } } : {}),
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: Math.min(Math.max(options.limit ?? 50, 1), 200),
+      });
+      return rows.map(toEntry);
+    },
+
+    async listLots(organizationId) {
+      const rows = await prisma.modelCreditLot.findMany({
+        where: { organizationId },
+        orderBy: [
+          { expiresAt: { sort: "asc", nulls: "last" } },
+          { createdAt: "asc" },
+          { id: "asc" },
+        ],
+      });
+      return rows.map(
+        (row): CreditLot => ({
+          id: row.id,
+          organizationId: row.organizationId,
+          amountMicros: Number(row.amountMicros),
+          availableMicros: Number(row.availableMicros),
+          usedMicros: Number(row.usedMicros),
+          expiredMicros: Number(row.expiredMicros),
+          expiresAt: row.expiresAt,
+          createdAt: row.createdAt,
+        }),
+      );
+    },
+  };
+}
