@@ -47,7 +47,7 @@ describe("directoryMembership", () => {
 
   it("opens the named space", async () => {
     const open = vi.fn(async () => ({ spaceId: "s1", paused: true }));
-    const result = await directoryMembership(directory({ open }), user, "s1", {});
+    const result = await directoryMembership(directory({ open }), user, "s1", { id: "sess" });
     expect(open).toHaveBeenCalledWith({ userId: "u1", spaceId: "s1" });
     expect(result).toEqual({
       actor: { userId: "u1", spaceId: "s1", email: user.email, isDeploymentOwner: false },
@@ -60,6 +60,7 @@ describe("directoryMembership", () => {
       input.organizationId ? undefined : { spaceId: "s2", paused: false },
     );
     const result = await directoryMembership(directory({ open }), user, null, {
+      id: "sess",
       activeOrganizationId: "org1",
     });
     expect(open).toHaveBeenNthCalledWith(1, { userId: "u1", organizationId: "org1" });
@@ -68,7 +69,7 @@ describe("directoryMembership", () => {
   });
 
   it("refuses a user with no space", async () => {
-    await expect(directoryMembership(directory(), user, null, {})).rejects.toThrow(
+    await expect(directoryMembership(directory(), user, null, { id: "sess" })).rejects.toThrow(
       "No personal space",
     );
   });

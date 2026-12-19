@@ -33,7 +33,7 @@ export async function directoryMembership(
   directory: SpaceDirectoryStore,
   user: { id: string; email: string },
   spaceId: string | null | undefined,
-  session: { activeOrganizationId?: string | null },
+  session: { id: string; activeOrganizationId?: string | null },
 ) {
   const opened =
     (!spaceId &&
