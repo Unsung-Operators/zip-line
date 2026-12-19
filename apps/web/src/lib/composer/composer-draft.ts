@@ -362,3 +362,17 @@ export function forwardComposerOffers(chatKey: string, draftKey: string): () => 
   if (chatKey === draftKey) return () => {};
   return subscribeComposerOffer(chatKey, (text) => offerComposerText(draftKey, text));
 }
+
+/**
+ * Moves an unsent draft from one thread key to another when the same chat's composer swaps keys
+ * under the person's hands (the open thread's snapshot arriving). Never overwrites a draft the
+ * target already has.
+ */
+export function carryComposerDraft(fromKey: string, toKey: string): void {
+  if (!fromKey || !toKey || fromKey === toKey) return;
+  const text = readComposerDraft(fromKey);
+  if (!text || readComposerDraft(toKey)) return;
+  const bindings = readComposerDraftBindings(fromKey);
+  writeComposerDraft(toKey, text, undefined, bindings);
+  writeComposerDraft(fromKey, "");
+}

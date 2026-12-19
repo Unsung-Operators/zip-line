@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   appendComposerDraftText,
   beginComposerDraftSubmission,
+  carryComposerDraft,
   clearComposerDrafts,
   composerDraftBindingsKey,
   composerDraftStorageKey,
@@ -237,5 +238,21 @@ describe("legacy send envelope cleanup", () => {
     expect(storage.getItem("rakazo.composerDraft.bot:bot-1")).toBeNull();
     // Moving to a private chat thread later starts clean rather than re-reading the legacy entry.
     expect(readComposerDraft("bot:bot-1:thread-private", storage)).toBe("");
+  });
+});
+
+describe("carryComposerDraft", () => {
+  it("moves an unsent draft to the new key without overwriting an existing one", () => {
+    clearComposerDrafts();
+    writeComposerDraft("bot:b:own", "typed early");
+    carryComposerDraft("bot:b:own", "bot:b:thread");
+    expect(readComposerDraft("bot:b:thread")).toBe("typed early");
+    expect(readComposerDraft("bot:b:own")).toBe("");
+
+    writeComposerDraft("bot:b:own", "other");
+    carryComposerDraft("bot:b:own", "bot:b:thread");
+    expect(readComposerDraft("bot:b:thread")).toBe("typed early");
+    expect(readComposerDraft("bot:b:own")).toBe("other");
+    clearComposerDrafts();
   });
 });
