@@ -368,11 +368,15 @@ export function forwardComposerOffers(chatKey: string, draftKey: string): () => 
  * under the person's hands (the open thread's snapshot arriving). Never overwrites a draft the
  * target already has.
  */
-export function carryComposerDraft(fromKey: string, toKey: string): void {
+export function carryComposerDraft(
+  fromKey: string,
+  toKey: string,
+  storage: DraftStorage | null = getLocalStorage(),
+): void {
   if (!fromKey || !toKey || fromKey === toKey) return;
-  const text = readComposerDraft(fromKey);
-  if (!text || readComposerDraft(toKey)) return;
-  const bindings = readComposerDraftBindings(fromKey);
-  writeComposerDraft(toKey, text, undefined, bindings);
-  writeComposerDraft(fromKey, "");
+  const text = readComposerDraft(fromKey, storage);
+  if (!text || readComposerDraft(toKey, storage)) return;
+  const bindings = readComposerDraftBindings(fromKey, storage);
+  writeComposerDraft(toKey, text, storage, bindings);
+  writeComposerDraft(fromKey, "", storage);
 }

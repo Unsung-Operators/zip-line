@@ -243,16 +243,15 @@ describe("legacy send envelope cleanup", () => {
 
 describe("carryComposerDraft", () => {
   it("moves an unsent draft to the new key without overwriting an existing one", () => {
-    clearComposerDrafts();
-    writeComposerDraft("bot:b:own", "typed early");
-    carryComposerDraft("bot:b:own", "bot:b:thread");
-    expect(readComposerDraft("bot:b:thread")).toBe("typed early");
-    expect(readComposerDraft("bot:b:own")).toBe("");
+    const storage = memoryStorage();
+    writeComposerDraft("bot:b:own", "typed early", storage);
+    carryComposerDraft("bot:b:own", "bot:b:thread", storage);
+    expect(readComposerDraft("bot:b:thread", storage)).toBe("typed early");
+    expect(readComposerDraft("bot:b:own", storage)).toBe("");
 
-    writeComposerDraft("bot:b:own", "other");
-    carryComposerDraft("bot:b:own", "bot:b:thread");
-    expect(readComposerDraft("bot:b:thread")).toBe("typed early");
-    expect(readComposerDraft("bot:b:own")).toBe("other");
-    clearComposerDrafts();
+    writeComposerDraft("bot:b:own", "other", storage);
+    carryComposerDraft("bot:b:own", "bot:b:thread", storage);
+    expect(readComposerDraft("bot:b:thread", storage)).toBe("typed early");
+    expect(readComposerDraft("bot:b:own", storage)).toBe("other");
   });
 });
