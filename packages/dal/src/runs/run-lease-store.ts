@@ -24,6 +24,8 @@ export type NewRun = RunRef & {
   readonly taskId: string;
   readonly userId: string;
   readonly trigger: string;
+  /** The routine this run belongs to, when it has one; a delete of the routine then waits for it. */
+  readonly routineId?: string;
   /** The run waits for this time before it may be claimed. */
   readonly wakeAt?: Date;
 };

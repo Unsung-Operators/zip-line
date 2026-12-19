@@ -31,8 +31,7 @@ registerStore(ROUTINE_STORE, {
     // The reconciler scan leaves paused Spaces out; the routine index cannot join to them.
     const spaces = createDynamoSpaceStateStore(dynamodb);
     const memberships = createDynamoSpaceMembershipStore(dynamodb);
-    // No `runActivity`: runs are not on the DAL yet, so deleting a routine only while it has no
-    // busy run, and the stranded-routine sweep, refuse to run here until a run store provides it.
+    // The run guard needs no loader: the run lease store keeps run counters on the routine item.
     return createDynamoRoutineStore(dynamodb, {
       pausedSpaces: (ids) => spaces.pausedSpaces(ids),
       spacesOf: (userId) => memberships.spacesOf(userId),
@@ -69,7 +68,7 @@ export function routineStoresFor(
     throw new Error(
       `DAL_ROUTINES_APPROVALS is on with DB_BACKEND=${dal.backend}, but the RoutineStore has no ` +
         `${routines.missingLoaders.join(", ")} loader. Turn the flag off, or provide the loader ` +
-        "(runActivity needs a run store; see docs/dal-inventory.md).",
+        "(see docs/dal/d6-routines.md).",
     );
   }
   return {

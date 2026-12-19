@@ -1,5 +1,6 @@
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { SELF_SORT_KEY, tenantKey } from "../dynamodb/keys.js";
+import { routineRunActivityUpdate } from "../routines/routine-run-activity.js";
 import type { RunLeaseStatus, RunLeaseStore, RunRef } from "./run-lease-store.js";
 
 /**
@@ -61,6 +62,23 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
     }
   }
 
+  /** Takes the finished run off its routine's busy count; a routine that is gone needs nothing. */
+  async function finished(item: Record<string, unknown> | undefined, ref: RunRef) {
+    const routineId = item?.routineId;
+    if (typeof routineId !== "string") return;
+    const { UpdateCommand } = await import("@aws-sdk/lib-dynamodb");
+    try {
+      await handle.doc.send(
+        new UpdateCommand({
+          TableName: handle.table,
+          ...routineRunActivityUpdate(ref.spaceId, routineId, { busy: -1, now: Date.now() }),
+        }),
+      );
+    } catch (error) {
+      if ((error as { name?: string }).name !== "ConditionalCheckFailedException") throw error;
+    }
+  }
+
   const holderValues = (holder: { workerId: string; fence: number }) => ({
     ":worker": holder.workerId,
     ":fence": holder.fence,
@@ -69,28 +87,64 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
 
   return {
     async create(run) {
-      const { PutCommand } = await import("@aws-sdk/lib-dynamodb");
-      await handle.doc.send(
-        new PutCommand({
-          TableName: handle.table,
-          ConditionExpression: "attribute_not_exists(pk)",
-          Item: {
-            ...key(run),
-            entity: "Run",
-            v: 1,
-            botId: run.botId,
-            threadId: run.threadId,
-            taskId: run.taskId,
-            userId: run.userId,
-            trigger: run.trigger,
-            status: "queued",
-            fence: 0,
-            ...(run.wakeAt ? { wakeAt: run.wakeAt.getTime() } : {}),
-            gsi1pk: "SYS#RunDue",
-            gsi1sk: String(run.wakeAt?.getTime() ?? 0).padStart(15, "0"),
-          },
-        }),
-      );
+      const { PutCommand, TransactWriteCommand } = await import("@aws-sdk/lib-dynamodb");
+      const item = (routineId: string | undefined) => ({
+        ...key(run),
+        entity: "Run",
+        v: 1,
+        botId: run.botId,
+        threadId: run.threadId,
+        taskId: run.taskId,
+        userId: run.userId,
+        trigger: run.trigger,
+        ...(routineId ? { routineId } : {}),
+        status: "queued",
+        fence: 0,
+        ...(run.wakeAt ? { wakeAt: run.wakeAt.getTime() } : {}),
+        gsi1pk: "SYS#RunDue",
+        gsi1sk: String(run.wakeAt?.getTime() ?? 0).padStart(15, "0"),
+      });
+      const plain = async () => {
+        await handle.doc.send(
+          new PutCommand({
+            TableName: handle.table,
+            ConditionExpression: "attribute_not_exists(pk)",
+            Item: item(undefined),
+          }),
+        );
+      };
+      if (!run.routineId) return plain();
+      // The run and the routine's busy count are one transaction, so a delete of the routine
+      // either sees this run or fails its version condition.
+      try {
+        await handle.doc.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Put: {
+                  TableName: handle.table,
+                  ConditionExpression: "attribute_not_exists(pk)",
+                  Item: item(run.routineId),
+                },
+              },
+              {
+                Update: {
+                  TableName: handle.table,
+                  ...routineRunActivityUpdate(run.spaceId, run.routineId, {
+                    busy: 1,
+                    now: Date.now(),
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      } catch (error) {
+        if ((error as { name?: string }).name !== "TransactionCanceledException") throw error;
+        // A routine deleted meanwhile has nothing to hold busy: the run stands alone. Any other
+        // reason (the run exists) shows up again on the plain write.
+        await plain();
+      }
     },
     async get(ref) {
       const { GetCommand } = await import("@aws-sdk/lib-dynamodb");
@@ -132,6 +186,7 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
           ...(error === undefined ? {} : { ":error": error }),
         },
       );
+      if (item) await finished(item, ref);
       return item !== undefined;
     },
     async claim(ref, { workerId, now, leaseMs }) {
@@ -198,6 +253,7 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
             : {}),
         },
       );
+      if (item && !requeue) await finished(item, ref);
       return item !== undefined;
     },
   };

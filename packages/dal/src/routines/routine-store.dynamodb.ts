@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { DynamoHandle } from "../dynamodb/client.js";
-import { childSortKey, tenantKey } from "../dynamodb/keys.js";
+import {
+  hasRunActivity,
+  routinePartition,
+  routineSortKey,
+  runActivityOf,
+} from "./routine-run-activity.js";
 import type {
   RoutinePatch,
   RoutineRecord,
@@ -8,7 +13,6 @@ import type {
   RoutineScope,
   RoutineStore,
   RoutineUpdateOptions,
-  RunActivityGuard,
 } from "./routine-store.js";
 import { routineFromNew } from "./routine-store.js";
 
@@ -47,8 +51,8 @@ type Item = Record<string, unknown>;
 const conditionFailed = (error: unknown) =>
   (error as { name?: string }).name === "ConditionalCheckFailedException";
 
-const partition = (spaceId: string) => tenantKey(spaceId, "Routines", "all");
-const sortKey = (id: string) => childSortKey(ROUTINE, id);
+const partition = routinePartition;
+const sortKey = routineSortKey;
 
 const timeKey = (at: Date) => String(at.getTime()).padStart(TIME_WIDTH, "0");
 
@@ -70,9 +74,11 @@ function dueKey(record: Pick<RoutineRecord, "active" | "nextRunAt" | "endsAt" | 
 }
 
 /** The item for a record: dates as epoch ms, undefined dropped by the client. */
-function toItem(record: RoutineRecord, v: number): Item {
+function toItem(record: RoutineRecord, v: number, stored: Item = {}): Item {
   const item: Item = {
     ...record,
+    // The run counters belong to the run store; a rewrite carries them over.
+    ...runActivityOf(stored),
     pk: partition(record.spaceId),
     sk: sortKey(record.id),
     ...dueKey(record),
@@ -131,12 +137,6 @@ function toRecord(item: Item): RoutineRecord {
 /** Which of these Spaces an operator has paused; the routine items do not carry that state. */
 type PausedSpaces = (spaceIds: readonly string[]) => Promise<ReadonlySet<string>>;
 
-type RunActivity = (
-  spaceId: string,
-  routineId: string,
-  guard: RunActivityGuard,
-) => Promise<boolean>;
-
 const dueKeyOf = (item: Item) => ({
   pk: item.pk,
   sk: item.sk,
@@ -174,16 +174,11 @@ export function createDynamoRoutineStore(
   handle: DynamoHandle,
   options: {
     readonly pausedSpaces?: PausedSpaces;
-    /** Whether the routine has a run matching the guard; runs live outside this store. */
-    readonly runActivity?: RunActivity;
     /** The ids of the Spaces a user belongs to, for scans across one user's Spaces. */
     readonly spacesOf?: (userId: string) => Promise<readonly string[]>;
   } = {},
 ): RoutineStore {
-  const { runActivity } = options;
-  const missingLoaders = (["pausedSpaces", "runActivity", "spacesOf"] as const).filter(
-    (name) => !options[name],
-  );
+  const missingLoaders = (["pausedSpaces", "spacesOf"] as const).filter((name) => !options[name]);
 
   async function read(spaceId: string, id: string): Promise<Item | undefined> {
     const { GetCommand } = await import("@aws-sdk/lib-dynamodb");
@@ -285,7 +280,8 @@ export function createDynamoRoutineStore(
           ...patch,
           updatedAt: now,
         };
-        if (await write(toItem(next, Number(existing.v) + 1), Number(existing.v))) return next;
+        if (await write(toItem(next, Number(existing.v) + 1, existing), Number(existing.v)))
+          return next;
       }
       throw new Error(`Routine ${id} kept changing; gave up updating it.`);
     },
@@ -311,20 +307,15 @@ export function createDynamoRoutineStore(
     async removeIf(spaceId, id, options: RoutineRemoveOptions) {
       const { DeleteCommand } = await import("@aws-sdk/lib-dynamodb");
       const guard = options.noRunActivity;
-      if (guard && !runActivity) {
-        throw new Error(
-          "Deleting a routine only while it has no busy run needs a run-activity loader.",
-        );
-      }
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const existing = await read(spaceId, id);
         if (!existing) return undefined;
         const current = toRecord(existing);
         if (!holds(current, options.expect)) return undefined;
-        // Runs are another entity: this check and the delete are not one atomic step here, so a
-        // run that starts between them is not seen. The version condition still stops any write
-        // to the routine itself in between.
-        if (guard && runActivity && (await runActivity(spaceId, id, guard))) return undefined;
+        // The run store keeps its counters on this item and bumps `v` with every change, so a run
+        // that starts or ends after this read fails the delete's version condition and the loop
+        // reads again: the check and the delete are one atomic step.
+        if (guard && hasRunActivity(existing, guard)) return undefined;
         try {
           await handle.doc.send(
             new DeleteCommand({
@@ -344,9 +335,6 @@ export function createDynamoRoutineStore(
 
     async listEnded(query) {
       if (query.limit <= 0) return [];
-      if (query.quiet && !runActivity) {
-        throw new Error("Listing ended routines with no busy run needs a run-activity loader.");
-      }
       const { QueryCommand } = await import("@aws-sdk/lib-dynamodb");
       const found: RoutineRecord[] = [];
       let start: Record<string, unknown> | undefined;
@@ -363,13 +351,9 @@ export function createDynamoRoutineStore(
         );
         for (const item of (page.Items ?? []) as Item[]) {
           const record = toRecord(item);
-          if (
-            query.quiet &&
-            runActivity &&
-            (await runActivity(record.spaceId, record.id, query.quiet))
-          ) {
-            continue;
-          }
+          // The index is eventually consistent, so this only narrows the sweep; `removeIf`
+          // decides on the strongly read item.
+          if (query.quiet && hasRunActivity(item, query.quiet)) continue;
           found.push(record);
         }
         start = page.LastEvaluatedKey;
@@ -449,7 +433,8 @@ export function createDynamoRoutineStore(
           updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime())),
         };
         // A concurrent write bumps the version; read again, and a lost race ends at the nextRunAt check.
-        if (await write(toItem(next, Number(existing.v) + 1), Number(existing.v))) return true;
+        if (await write(toItem(next, Number(existing.v) + 1, existing), Number(existing.v)))
+          return true;
       }
       throw new Error(`Routine ${id} kept changing; gave up advancing it.`);
     },
