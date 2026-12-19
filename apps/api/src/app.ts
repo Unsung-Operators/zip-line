@@ -45,6 +45,7 @@ import {
   createRunReconciler,
   createRunRuntime,
   createRunSandbox,
+  createRunStarter,
   createTicketChangeNotifier,
   drainRuns,
   fetchGitHubRepo,
@@ -57,7 +58,6 @@ import {
   RemoteDiskAgentHomeStore,
   RUN_DRAIN_MS,
   RunJobPublisher,
-  RunStarter,
   resolveDeploymentModel,
   ScriptedAgentRuntime,
   SpaceMemoryProviderResolver,
@@ -73,7 +73,11 @@ import {
 import { createAuth, emailCopyAvailable, isBlockedAuthPath } from "@rakazo/auth";
 import { createBusFromEnv } from "@rakazo/bus";
 import type { ModelCredential } from "@rakazo/contracts";
-import { isLocalhostOrLoopbackIp, SERVER_BUILD_HEADER } from "@rakazo/contracts";
+import {
+  isLocalhostOrLoopbackIp,
+  lambdaExecutorEnabled,
+  SERVER_BUILD_HEADER,
+} from "@rakazo/contracts";
 import { encryptionKeyWarning } from "@rakazo/core/node/secrets-guard";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import {
@@ -161,6 +165,7 @@ import {
 import { mountMeetingCalendarHttp } from "./meetings/calendar/calendar-routes.js";
 import { createMeetingAnswers } from "./meetings/meeting-answers.js";
 import { mountMeetingWebhook } from "./meetings/meeting-routes.js";
+import { mountRunSizeRoutes } from "./lambda/run-size-routes.js";
 import { messagingRouterStatus, startMessagingRuntime } from "./messaging/messaging-runtime.js";
 import { mountSlackInstallCallback } from "./messaging/messaging-webhook.js";
 import { settleWithTimeout } from "./messaging/team-chat-startup.js";
@@ -308,7 +313,13 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const shutdown = new AbortController();
   const runDrain = drainRuns(shutdown.signal, RUN_DRAIN_MS);
   // Chat starts in the process that receives it; the worker only takes what this one can't.
-  const runs = inMemoryJobs ? undefined : new RunStarter(realtime, { signal: shutdown.signal });
+  const runs = inMemoryJobs
+    ? undefined
+    : createRunStarter(
+        realtime,
+        { signal: shutdown.signal },
+        { prisma, bus: () => createBusFromEnv(), env: process.env },
+      );
   const baseJobs =
     inMemoryJobs ??
     new RunJobPublisher(
@@ -861,6 +872,13 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   mountRealtimeSocketRoutes(app, {
     prisma,
     secret: process.env.REALTIME_WS_SECRET,
+    sessionActor,
+    env,
+  });
+  mountRunSizeRoutes(app, {
+    prisma,
+    enabled: lambdaExecutorEnabled(process.env),
+    sizeEnv: process.env,
     sessionActor,
     env,
   });

@@ -7,6 +7,11 @@ import { stopOnShutdownSignals } from "@rakazo/core/node/shutdown-signals";
 import { createDalFromEnv, MESSAGE_SEARCH_STORE, resolveDbBackend } from "@rakazo/dal";
 import { startWorkerHealth } from "./health.js";
 import {
+  failExecutorRuntime,
+  inExecutorLambda,
+  provideExecutorRuntime,
+} from "./lambda/executor-runtime.js";
+import {
   createBusJobQueue,
   startReconciliation,
   withReconcilerTriggers,
@@ -41,6 +46,7 @@ import {
   createRunReconciler,
   createRunRuntime,
   createRunSandbox,
+  createRunStarter,
   createTicketChangeNotifier,
   createWebSocketRealtimeFromEnv,
   drainRuns,
@@ -56,7 +62,6 @@ import {
   RemoteDiskAgentHomeStore,
   RUN_DRAIN_MS,
   RunJobPublisher,
-  RunStarter,
   RunWorkerHost,
   reconcilerTimersEnabled,
   resolvePiSessionRoot,
@@ -158,7 +163,11 @@ async function main() {
     shutdown.signal,
     process.env.RUN_DRAIN_ENABLED === "true" ? RUN_DRAIN_MS : 0,
   );
-  const runs = new RunStarter(realtime, { signal: shutdown.signal });
+  const runs = createRunStarter(
+    realtime,
+    { signal: shutdown.signal },
+    { prisma, bus: () => createBusFromEnv(process.env), env: process.env },
+  );
   const busJobs = await createBusJobQueue();
   const timedJobs: JobPublisher & JobQueueOrder = await withWakeTimers(
     inMemoryJobs ??
@@ -366,6 +375,11 @@ async function main() {
     runDrain.end();
     return stop();
   };
+  // The run executor Lambda only needs the handlers; it starts no job host, reconciler or health check.
+  if (inExecutorLambda()) {
+    provideExecutorRuntime({ handlers: jobHandlers, stop });
+    return;
+  }
   // Exit rather than wait on a hung job that was handed back, which another worker now retries.
   // process.exitCode keeps a crash that arrives while draining from exiting as a clean stop.
   stopOnShutdownSignals(() =>
@@ -448,6 +462,10 @@ async function main() {
 // row-level security bypass; jobs re-enter it explicitly (see wakeup.ts).
 runAsSystem("worker process", main).catch(async (error) => {
   logger.error("worker startup failed", error);
+  if (inExecutorLambda()) {
+    failExecutorRuntime(error);
+    return;
+  }
   await logger.flush({ timeoutMs: 2_000 });
   // jobHost.start retries 53300 without bound above, so a saturated Postgres at
   // that step does not reach here. Other startup failures still exit.

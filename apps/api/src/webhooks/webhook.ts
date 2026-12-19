@@ -47,7 +47,7 @@ export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps) {
   app.post("/api/v1/bots/:botId/webhook", async (c) => {
     const unauthorized = () => c.json({ error: "Unauthorized" }, 401);
 
-    // Only checked when LAMBDA_RUN_SIZES is set; #14 resolves the size and records it on the run.
+    // Only read with RUN_EXECUTOR=lambda or LAMBDA_RUN_SIZES; the run records it and wins over thread and bot.
     const runSize = requestedRunSize({ url: c.req.url, header: (name) => c.req.header(name) });
     if (!runSize.ok) return c.json({ error: runSize.error }, 400);
 
@@ -158,6 +158,7 @@ export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps) {
         idempotencyKey,
         ownerChat: true,
         thread,
+        runSize: runSize.size,
       }),
     );
   });

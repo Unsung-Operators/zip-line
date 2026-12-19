@@ -15,8 +15,8 @@ the server (`apps/api/src/index.ts`) is unchanged, and no variable here changes 
   `ZIPLINE_CORS_ORIGINS` (comma-separated) adds HTTP API CORS with credentials, so session cookies
   work from the web origin; unset adds none.
 - **Run size** `apps/api/src/lambda/run-size.ts`: the webhook route reads `?size=` or `x-run-size`
-  only when `LAMBDA_RUN_SIZES` is set, and answers 400 for a size that is unknown or not on the
-  list. Unset reads nothing. #14 owns resolving the size and recording it on the run.
+  with `RUN_EXECUTOR=lambda` or a `LAMBDA_RUN_SIZES` list, and answers 400 for a size that is not offered.
+  Unset reads nothing. Resolution and recording are in `docs/s3-run-executor-lambda.md`.
 
 ## Already in place from earlier work
 

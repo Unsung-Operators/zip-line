@@ -79,6 +79,7 @@ export * from "./runs/routine-items.js";
 export * from "./runs/routine-lookup.js";
 export * from "./runs/routine-run-health.js";
 export * from "./runs/run-secrets.js";
+export * from "./runs/run-size.js";
 export * from "./runs/run-timing.js";
 export * from "./runs/run-turn-checkpoint.js";
 export * from "./spaces/availability.js";

@@ -1397,6 +1397,8 @@ model Bot {
   historySearchDefaultScope String?
   /// Most threads of this bot that run at once; null is unlimited. Extra runs queue.
   maxParallelThreads Int?
+  /// Lambda executor size for this bot's runs (S3); null follows the deployment default.
+  runSize            String?
   /// How much earlier chat a run replays (`HistoryControlsSchema`); null replays as built in.
   historyControls        Json?
   /// "shared": one chat every member sees. "private": each member gets their own chat and memory.
@@ -1540,6 +1542,8 @@ model Thread {
   key                         String?
   title                       String?
   closedAt                    DateTime?
+  /// Lambda executor size for runs in this thread (S3); null follows the bot.
+  runSize                     String?
   userId                      String
   createdAt                   DateTime   @default(now())
   nextEventSeq                Int        @default(0)
@@ -1737,6 +1741,8 @@ model Run {
   // Original run for delegated work; authorization is recovered from its user message.
   delegatedFromRunId   String?
   checkpoint           String?
+  // Lambda executor size the run was started on (S3); a webhook call may set it before the run starts.
+  runSize              String?
   clientNonce          String?
   sourceMessageId      String?
   sourceMessage        Message?          @relation("RunSourceMessage", fields: [sourceMessageId], references: [id], onDelete: SetNull)

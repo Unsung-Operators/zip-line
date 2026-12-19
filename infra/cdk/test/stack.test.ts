@@ -52,15 +52,20 @@ test("named resources carry the stage prefix", () => {
 test("bus fans out to filtered SQS queues with DLQs, and executors per size tier", () => {
   const { template: t } = template();
   t.resourceCountIs("AWS::SNS::Topic", 6);
-  t.resourceCountIs("AWS::SQS::Queue", 8);
-  t.resourceCountIs("AWS::SNS::Subscription", 4);
+  // Three shared queues and one per executor size, each with a dead-letter queue.
+  t.resourceCountIs("AWS::SQS::Queue", 24);
+  t.resourceCountIs("AWS::SNS::Subscription", 12);
   t.hasResourceProperties("AWS::Lambda::Function", {
-    FunctionName: "zipline-nonprod-executor-xlarge",
+    FunctionName: "zipline-nonprod-executor-10gb",
     MemorySize: 10240,
   });
   t.hasResourceProperties("AWS::Lambda::Function", {
-    FunctionName: "zipline-nonprod-executor-small",
+    FunctionName: "zipline-nonprod-executor-512mb",
     MemorySize: 512,
+  });
+  t.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "zipline-nonprod-executor-256mb",
+    MemorySize: 256,
   });
   t.resourceCountIs("AWS::DynamoDB::GlobalTable", 2);
   t.resourceCountIs("AWS::ApiGatewayV2::Api", 2);
@@ -186,4 +191,25 @@ test("the HTTP API has no CORS unless ZIPLINE_CORS_ORIGINS is set", () => {
   withCors.hasResourceProperties("AWS::ApiGatewayV2::Api", {
     CorsConfiguration: { AllowCredentials: true, AllowOrigins: ["https://app.example.com"] },
   });
+});
+
+test("ZIPLINE_RUN_SIZES sets the executor tiers and the default must be one of them", () => {
+  const { template: t } = template({ ZIPLINE_RUN_SIZES: "512mb=512,2gb=2048" });
+  t.resourceCountIs("AWS::SQS::Queue", 10);
+  t.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "zipline-nonprod-executor-2gb",
+    MemorySize: 2048,
+  });
+  assert.throws(() => template({ ZIPLINE_RUN_SIZES: "2gb=2048" }), /ZIPLINE_RUN_SIZE_DEFAULT/);
+  assert.throws(() => template({ ZIPLINE_RUN_SIZES: "big=99999" }), /ZIPLINE_RUN_SIZES/);
+});
+
+test("RUN_EXECUTOR=lambda is set on the functions only with ZIPLINE_RUN_EXECUTOR=lambda", () => {
+  const envOf = (t: Template) =>
+    JSON.stringify(Object.values(t.findResources("AWS::Lambda::Function")));
+  assert.ok(!envOf(template().template).includes("RUN_EXECUTOR"));
+  const on = envOf(template({ ZIPLINE_RUN_EXECUTOR: "lambda" }).template);
+  assert.ok(on.includes('"RUN_EXECUTOR":"lambda"'));
+  assert.ok(on.includes('"LAMBDA_RUN_SIZE_DEFAULT":"512mb"'));
+  assert.throws(() => template({ ZIPLINE_RUN_EXECUTOR: "ec2" }), /ZIPLINE_RUN_EXECUTOR/);
 });

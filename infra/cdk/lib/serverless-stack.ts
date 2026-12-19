@@ -28,14 +28,9 @@ import { prefix } from "./config.js";
 import { PLACEHOLDER_HANDLER } from "./placeholder.js";
 import { ZiplineWeb } from "./web.js";
 
-/** Executor sizes; a run starts small and the bus moves it up a tier when it starts real work (#14, #15). */
-export const SIZE_TIERS = { small: 512, medium: 2048, large: 4096, xlarge: 10240 } as const;
-export type SizeTier = keyof typeof SIZE_TIERS;
-
 /** Async message kinds; each SQS queue takes the kinds it owns via an SNS filter policy. */
 export const QUEUES = {
   jobs: ["job"],
-  runs: ["run.start", "run.continue"],
   wakeups: ["wakeup", "timer"],
   fanout: ["realtime"],
 } as const;
@@ -135,6 +130,33 @@ export class ZiplineServerlessStack extends Stack {
       queues[key] = queue;
     }
 
+    // One queue per executor size: a run message carries a `size` attribute (S3, #14) and only the
+    // queue of that tier takes it.
+    const runQueues = {} as Record<string, sqs.Queue>;
+    for (const { name: tier } of config.runSizes) {
+      const dlq = new sqs.Queue(this, `Run${tier}Dlq`, {
+        queueName: `${name}-run-${tier}-dlq`,
+        retentionPeriod: Duration.days(14),
+        enforceSSL: true,
+      });
+      const queue = new sqs.Queue(this, `Run${tier}Queue`, {
+        queueName: `${name}-run-${tier}`,
+        visibilityTimeout: Duration.minutes(16),
+        deadLetterQueue: { queue: dlq, maxReceiveCount: 5 },
+        enforceSSL: true,
+      });
+      bus.addSubscription(
+        new subs.SqsSubscription(queue, {
+          rawMessageDelivery: true,
+          filterPolicy: {
+            kind: sns.SubscriptionFilter.stringFilter({ allowlist: ["run.start", "run.continue"] }),
+            size: sns.SubscriptionFilter.stringFilter({ allowlist: [tier] }),
+          },
+        }),
+      );
+      runQueues[tier] = queue;
+    }
+
     // --- Lambdas (placeholders until #13/#14/#7 ship real code) -------------------------------
     const fn = (
       id: string,
@@ -200,20 +222,28 @@ export class ZiplineServerlessStack extends Stack {
     socket.addEnvironment("DYNAMODB_TABLE", table.tableName);
     socket.addEnvironment("REALTIME_WS_SECRET_ARN", grantSecret.secretArn);
 
-    const executors = {} as Record<SizeTier, lambda.Function>;
-    for (const [tier, memory] of Object.entries(SIZE_TIERS) as [SizeTier, number][]) {
-      const exec = fn(`Executor${tier}`, `executor-${tier}`, memory, Duration.minutes(15));
+    // The executor Lambdas run the real worker runtime (S3, #14) when
+    // `scripts/build-executor-lambda.mjs` has bundled it; otherwise they keep the placeholder.
+    const executorBundle = fileURLToPath(new URL("../dist/executor", import.meta.url));
+    const executorCode = existsSync(`${executorBundle}/index.mjs`)
+      ? lambda.Code.fromAsset(executorBundle)
+      : undefined;
+    const executors = {} as Record<string, lambda.Function>;
+    for (const { name: tier, memoryMb } of config.runSizes) {
+      const exec = fn(`Executor${tier}`, `executor-${tier}`, memoryMb, Duration.minutes(15), executorCode);
       table.grantReadWriteData(exec);
       connections.grantReadData(exec);
       bus.grantPublish(exec);
       workspaceCache.grantReadWrite(exec);
       payloads.grantReadWrite(exec);
+      exec.addEventSource(
+        new sources.SqsEventSource(runQueues[tier] as sqs.Queue, {
+          batchSize: 1,
+          reportBatchItemFailures: true,
+        }),
+      );
       executors[tier] = exec;
     }
-    // Runs start on the small tier; continuation/upsize republishes with a size attribute (#15).
-    executors.small.addEventSource(
-      new sources.SqsEventSource(queues.runs, { batchSize: 1, reportBatchItemFailures: true }),
-    );
 
     const worker = fn("Worker", "worker", 512, Duration.minutes(5));
     table.grantReadWriteData(worker);

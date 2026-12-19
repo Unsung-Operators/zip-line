@@ -1,0 +1,3 @@
+ALTER TABLE "bots" ADD COLUMN "runSize" TEXT;
+ALTER TABLE "threads" ADD COLUMN "runSize" TEXT;
+ALTER TABLE "runs" ADD COLUMN "runSize" TEXT;
