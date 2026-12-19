@@ -28,6 +28,17 @@ export type NewRun = RunRef & {
   readonly wakeAt?: Date;
 };
 
+/**
+ * What a reader outside the lease protocol needs of a run: whether it still runs and whether it
+ * was cancelled by its user (`cancelled` with no `error`) or by the system (`error` says why).
+ * `status` is the stored text, so states the lease protocol does not know, like `cancelled`, show.
+ */
+export type RunOutcome = {
+  readonly status: string;
+  readonly error: string | null;
+  readonly leaseExpiresAt: Date | null;
+};
+
 type ClaimOptions = { workerId: string; now: Date; leaseMs: number };
 type HolderOptions = { workerId: string; fence: number };
 
@@ -39,6 +50,13 @@ export interface RunLeaseStore {
    * Returns the new fence, or undefined when the run is not due or another worker holds it.
    */
   claim(ref: RunRef, options: ClaimOptions): Promise<{ fence: number } | undefined>;
+  /** The run's status, error and lease end, or undefined when the run does not exist. */
+  getOutcome(ref: RunRef): Promise<RunOutcome | undefined>;
+  /**
+   * Cancels a run that has not finished (queued, leased or running); the optional `error` records
+   * a system cancel, none a user stop. False when the run is missing or already finished.
+   */
+  cancel(ref: RunRef, options?: { error?: string }): Promise<boolean>;
   /** Moves a leased run to running. False when the holder's fence is stale. */
   start(ref: RunRef, holder: HolderOptions): Promise<boolean>;
   /** Extends the lease. False when the lease lapsed or another worker took the run. */

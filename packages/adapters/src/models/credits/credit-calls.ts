@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentUsage } from "@rakazo/adapter-kit";
 import { MODEL_CREDITS_EXHAUSTED_ERROR } from "@rakazo/core";
-import type { CreditLedgerStore, CreditWalletStore } from "@rakazo/dal";
+import type { CreditLedgerStore, CreditWalletStore, RunLeaseStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import {
   claimFirstGrantSpend,
@@ -18,7 +18,12 @@ import {
  * The credit stores of a deployment that runs model credits on the DAL (`CREDIT_WALLET_MODE=dal`
  * and `CREDIT_LEDGER_MODE=dal`). Unset, every function below runs today's Prisma code unchanged.
  */
-export type CreditStores = { wallet?: CreditWalletStore; ledger?: CreditLedgerStore };
+export type CreditStores = {
+  wallet?: CreditWalletStore;
+  ledger?: CreditLedgerStore;
+  /** Reads a call's run for the reconciler; set with the ledger. */
+  runs?: RunLeaseStore;
+};
 
 let stores: CreditStores = {};
 
@@ -33,6 +38,9 @@ export function useCreditStores(next: CreditStores | undefined) {
 
 /** The ledger store of this deployment when `CREDIT_LEDGER_MODE=dal`, for the reconciler. */
 export const creditLedgerStore = () => stores.ledger;
+
+/** The run store of this deployment when `CREDIT_LEDGER_MODE=dal`, for the reconciler. */
+export const creditRunStore = () => stores.runs;
 
 type CreditAttribution = {
   callId?: string;

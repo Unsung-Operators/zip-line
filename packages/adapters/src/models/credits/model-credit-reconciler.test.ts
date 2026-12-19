@@ -1,5 +1,5 @@
 import type { AgentUsage, ModelUsageLookup } from "@rakazo/adapter-kit";
-import type { CreditEntry, CreditLedgerStore } from "@rakazo/dal";
+import type { CreditEntry, CreditLedgerStore, RunLeaseStore } from "@rakazo/dal";
 import type * as Db from "@rakazo/db";
 import type { PrismaClient } from "@rakazo/db";
 import { recordModelCreditReceipt, recordUsage } from "@rakazo/db";
@@ -732,6 +732,35 @@ describe("model credit reconciler on the credit ledger store", () => {
     await tick();
     expect(ledger.listDueReconciliations).toHaveBeenCalledTimes(1);
     expect(prisma.modelCreditEntry.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a call's run through the run store, not Prisma", async () => {
+    const entry: CreditEntry = {
+      ...ledgerEntry,
+      attribution: {
+        ...ledgerEntry.attribution,
+        runId: "run-1",
+        usage: {
+          ...stopped,
+          countedTokens: { ...stopped.countedTokens!, ifStopped: stopped.countedTokens! },
+        },
+      },
+    };
+    const getOutcome = vi.fn().mockResolvedValue({
+      status: "cancelled",
+      error: null,
+      leaseExpiresAt: null,
+    });
+    const prisma = prismaStub();
+    await createModelCreditReconciler({
+      prisma: prisma as unknown as PrismaClient,
+      lookup: ledgerLookup(null),
+      ledger: ledgerWith([entry]),
+      runs: () => ({ getOutcome }) as unknown as RunLeaseStore,
+      now: () => new Date(1_000),
+    })();
+    expect(getOutcome).toHaveBeenCalledWith({ spaceId: "space-1", runId: "run-1" });
+    expect(prisma.run.findUnique).not.toHaveBeenCalled();
   });
 
   it("checks balances against the journal only where the backend keeps one", async () => {
