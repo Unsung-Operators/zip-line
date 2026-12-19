@@ -10,9 +10,10 @@ import {
   hasBillingAccess,
   isUniqueViolation,
   needsBillingPortal,
-  reconcileCreditPurchase,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+
+import { reconcileCreditGrant } from "./credit-stores.js";
 
 const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 const CODE_LENGTH = 8;
@@ -167,7 +168,7 @@ export function createReferrals(deps: {
           return;
         }
         if (outcome === "credits")
-          await reconcileCreditPurchase(prisma, referral.referrerOrganizationId, {
+          await reconcileCreditGrant(prisma, referral.referrerOrganizationId, {
             id: referenceId,
             amountCents: rewardCents!,
           });

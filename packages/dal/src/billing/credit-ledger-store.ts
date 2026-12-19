@@ -34,7 +34,24 @@ export type CreditEntry = {
   readonly nextReconcileAt: Date | null;
   /** Changes with every write to the entry; `claimReconciliation` is conditional on it. */
   readonly revision: number;
+  /** Micros of a purchase an open payment dispute holds back (0 for anything else). */
+  readonly disputedMicros: number;
   readonly createdAt: Date;
+};
+
+/**
+ * A payment as the billing provider lists it (the shape of `BillingCreditPurchase`). Cents become
+ * micro-dollars at 10,000 per cent.
+ */
+export type CreditPurchase = {
+  /** Stable provider payment identity, kept through refunds and disputes. */
+  readonly id: string;
+  /** Paid net of refunds and lost disputes; a reduction is final. */
+  readonly amountCents: number;
+  /** Part of `amountCents` an open dispute holds back; it returns if the dispute is won. */
+  readonly disputedCents?: number;
+  /** Service-period end (ISO); absent for credits that never expire. */
+  readonly expiresAt?: string;
 };
 
 export type CreditLot = {
@@ -90,6 +107,26 @@ export interface CreditLedgerStore {
     expiresAt: Date | null;
     now?: Date;
   }): Promise<{ lotId: string }>;
+  /**
+   * Numbers a provider read of an organization's purchases. Take it before the read starts, so a
+   * later read always carries a larger number.
+   */
+  beginPurchaseRead(organizationId: string): Promise<{ read: number }>;
+  /**
+   * Reconciles one provider payment with its one durable grant: replay changes nothing, a refund
+   * or lost dispute lowers it for good, and credits an open dispute holds come back when it is
+   * won (a hold the grant had already spent is charged to other lots and returned with it).
+   * `read` is the number from `beginPurchaseRead`: a read older than the one that last changed
+   * this purchase, or than a read that finished, is skipped, so it cannot undo a newer one.
+   * `grantedMicros` is what a purchase seen for the first time granted, else 0.
+   */
+  reconcilePurchase(
+    organizationId: string,
+    purchase: CreditPurchase,
+    options?: { read?: number; now?: Date },
+  ): Promise<{ grantedMicros: number }>;
+  /** Retires the reads before `read`; call it only after every payment of that read applied. */
+  finishPurchaseRead(organizationId: string, read: number): Promise<void>;
   /** Moves the remaining balance of every due lot to expired; returns the amount expired. */
   expire(organizationId: string, now?: Date): Promise<{ expiredMicros: number }>;
   getEntry(entryId: string): Promise<CreditEntry | null>;
@@ -140,3 +177,22 @@ export interface CreditLedgerStore {
 }
 
 export const CREDIT_LEDGER_STORE = defineStore<CreditLedgerStore>("CreditLedgerStore");
+
+/**
+ * Reconciles every purchase the provider lists on the ledger; true when a new one added credits.
+ * The shared flow of both backends: number the read, apply each payment, retire the read.
+ */
+export async function syncCreditPurchasesOnLedger(
+  ledger: Pick<CreditLedgerStore, "beginPurchaseRead" | "reconcilePurchase" | "finishPurchaseRead">,
+  organizationId: string,
+  load: () => Promise<CreditPurchase[]>,
+): Promise<boolean> {
+  const { read } = await ledger.beginPurchaseRead(organizationId);
+  let added = false;
+  for (const purchase of await load()) {
+    const { grantedMicros } = await ledger.reconcilePurchase(organizationId, purchase, { read });
+    if (grantedMicros > 0) added = true;
+  }
+  await ledger.finishPurchaseRead(organizationId, read);
+  return added;
+}

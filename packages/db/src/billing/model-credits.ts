@@ -502,28 +502,41 @@ export async function addModelCreditLot(
   });
 }
 
+/** Numbers a provider read of the purchases, before it starts, so a later read carries a larger number. */
+export async function beginCreditPurchaseRead(prisma: PrismaClient, organizationId: string) {
+  await creditAccount(prisma, organizationId);
+  const { purchaseReadsStarted } = await prisma.modelCreditAccount.update({
+    where: { organizationId },
+    data: { purchaseReadsStarted: { increment: 1 } },
+    select: { purchaseReadsStarted: true },
+  });
+  return purchaseReadsStarted;
+}
+
+/** Only a read that applied everything it saw, even nothing, retires the reads before it. */
+export async function finishCreditPurchaseRead(
+  prisma: PrismaClient,
+  organizationId: string,
+  read: bigint,
+) {
+  await prisma.modelCreditAccount.updateMany({
+    where: { organizationId, purchaseReadApplied: { lt: read } },
+    data: { purchaseReadApplied: read },
+  });
+}
+
 /** Reconciles every purchase the provider lists; true when a new one added credits. */
 export async function syncCreditPurchases(
   prisma: PrismaClient,
   organizationId: string,
   load: () => Promise<BillingCreditPurchase[]>,
 ) {
-  await creditAccount(prisma, organizationId);
-  // Numbered before the provider read starts, so a later read always carries a larger number.
-  const { purchaseReadsStarted: read } = await prisma.modelCreditAccount.update({
-    where: { organizationId },
-    data: { purchaseReadsStarted: { increment: 1 } },
-    select: { purchaseReadsStarted: true },
-  });
+  const read = await beginCreditPurchaseRead(prisma, organizationId);
   let added = false;
   for (const purchase of await load()) {
     if ((await reconcileCreditPurchase(prisma, organizationId, purchase, new Date(), read)) > 0)
       added = true;
   }
-  // Only a read that applied everything it saw, even nothing, retires the reads before it.
-  await prisma.modelCreditAccount.updateMany({
-    where: { organizationId, purchaseReadApplied: { lt: read } },
-    data: { purchaseReadApplied: read },
-  });
+  await finishCreditPurchaseRead(prisma, organizationId, read);
   return added;
 }

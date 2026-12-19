@@ -92,7 +92,7 @@ Flag off by default, so merging changes nothing. `dal` is tried on a non-product
 - **Paid-service tools**: reserve and receipt.
 - **Usage settlement** (`recordUsage`): the usage record stays in its Prisma transaction; the credit entry is read and settled on the ledger **after** that transaction commits, because the ledger may be in another database. A failed settle leaves the entry pending and the usage stored; the reconciler's next `recordUsage` with `reconcile` settles it, as for any call whose settle did not happen.
 - Store additions for this: `getEntryByCall`, `lotOfSource`, `recordReceipt`, `setProviderRequestId`, `setReconciliation` on the ledger, `claimGrantSpent` on the wallet; entries carry `providerRequestId` and `reconciliationState`. A DynamoDB reserve starts the entry `pending` with a `nextReconcileAt` five minutes out, as Postgres does.
-- Not yet on the stores: credit purchase sync, the grant, the per-user spend cap (Postgres only) and the admin CLIs. The reconciler moved in part 4 (below).
+- Not yet on the stores: the grant, the per-user spend cap (Postgres only) and the admin CLIs. The reconciler moved in part 4 (below).
 
 ## Reconciler (part 4)
 
@@ -115,3 +115,11 @@ The two lists reuse the sparse `gsi1` of the main table, written only while the 
 | Lot   | `SYS#CreditLotDue`    | `<expiryRank>#<org>#<lotSk>` | it expires and `availableMicros > 0`                   |
 
 Reserve, `setReconciliation`, `claimReconciliation`, lot creation and every lot update keep them in step. The index is eventually consistent, so `listDueReconciliations` reads each listed call again (consistent) and drops the ones no longer due; `expire` is the consistent read for lots. Entries and lots written before this part are not on the lists; nothing on DynamoDB has run credits yet (the reconciler was what blocked go-live).
+
+## Credit purchases (part 5)
+
+`beginPurchaseRead(org)`, `reconcilePurchase(org, purchase, { read, now })` and `finishPurchaseRead(org, read)` carry the Stripe purchase sync; `syncCreditPurchasesOnLedger` is the shared flow (number the read, apply each payment, retire the read). `apps/api/src/billing/credit-stores.ts` routes `syncProviderCreditPurchases` (billing pull), and `reconcileCreditGrant` (access-grant credits, referral rewards) to the store when `CREDIT_LEDGER_MODE=dal`; unset keeps `syncCreditPurchases` / `reconcileCreditPurchase` on Prisma. Cents become micros at 10,000.
+
+Semantics (identical on both backends, one shared contract suite): a payment id grants once (`purchase:<id>` source) and replay changes nothing; a refund or lost dispute lowers the ceiling for good; an open dispute holds `disputedCents`, which comes back if the dispute is won. If the held credits were already spent, the lot owes the difference: other lots are charged (remembered on the purchase entry) and give it back when the dispute is won. A period that already ended lapses at once. Reads: a read older than the one that last changed the purchase, or than a read that finished, is skipped.
+
+DynamoDB (no new index, no migration): the purchase is the usual pointer, entry and lot (one transaction, wallet moved by the change of the lots' `availableMicros`); the entry also keeps `disputedMicros`, `purchaseRead`, `lotSk` and the charged `allocations`. Read numbering is one item `SYS#CreditPurchaseRead#<org>` (`started`, `applied`); a reconcile carries a condition check on it, so a read cannot apply after a newer one finished. Difference from Postgres: a purchase's service period is fixed once granted (the lot key holds its expiry, and spent value refers to the lot by that key), so a later different `expiresAt` for the same payment is not applied on DynamoDB.

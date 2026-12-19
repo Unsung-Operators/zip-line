@@ -3,6 +3,7 @@ import type { CreditLedgerStore } from "../billing/credit-ledger-store.js";
 import {
   CreditLedgerFragmentedError,
   CreditsExhaustedError,
+  syncCreditPurchasesOnLedger,
 } from "../billing/credit-ledger-store.js";
 
 type Fixture = {
@@ -738,5 +739,214 @@ export function describeCreditLedgerContract(
           (await store.listOrganizationsWithDueLots(new Date(now + 2 * HOUR), 1_000)).includes(org),
         ).toBe(false);
       }));
+
+    describe("credit purchases", () => {
+      const CENT = 10_000;
+      const purchase = (org: string, cents: number, extra: Record<string, unknown> = {}) => ({
+        id: `pay_${org}`,
+        amountCents: cents,
+        ...extra,
+      });
+      const purchaseLot = async (f: Fixture & { org: string }, id = `pay_${f.org}`) => {
+        const lot = await f.store.lotOfSource(f.org, `purchase:${id}`);
+        if (!lot) throw new Error("no purchase lot");
+        return lot;
+      };
+
+      it("grants a payment once and ignores its replay", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          const expiresAt = new Date(Date.now() + 2 * HOUR).toISOString();
+          expect(await store.reconcilePurchase(org, purchase(org, 100, { expiresAt }))).toEqual({
+            grantedMicros: 100 * CENT,
+          });
+          expect(await store.reconcilePurchase(org, purchase(org, 100, { expiresAt }))).toEqual({
+            grantedMicros: 0,
+          });
+          const lot = await purchaseLot(f);
+          expect(lot.amountMicros).toBe(100 * CENT);
+          expect(lot.expiresAt?.toISOString()).toBe(expiresAt);
+          expect(await f.balance(org)).toBe(100 * CENT);
+          expect(await store.listLots(org)).toHaveLength(1);
+          await expectInvariant(f, org);
+        }));
+
+      it("grants nothing for a free payment and rejects an invalid one", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          expect(await store.reconcilePurchase(org, purchase(org, 0))).toEqual({
+            grantedMicros: 0,
+          });
+          expect(await store.lotOfSource(org, `purchase:pay_${org}`)).toBeNull();
+          for (const bad of [
+            purchase(org, -1),
+            purchase(org, 1.5),
+            purchase(org, 100, { disputedCents: -1 }),
+            purchase(org, 100, { expiresAt: "not a date" }),
+          ])
+            await expect(store.reconcilePurchase(org, bad)).rejects.toThrow();
+          expect(await f.balance(org)).toBe(0);
+        }));
+
+      it("keeps a purchase of another organization apart", () =>
+        withFixture(async (f) => {
+          const other = await f.newOrganization();
+          await f.store.reconcilePurchase(f.org, purchase(f.org, 100));
+          await expect(
+            f.store.reconcilePurchase(other, { id: `pay_${f.org}`, amountCents: 100 }),
+          ).rejects.toThrow(/another account/);
+        }));
+
+      it("lowers a refunded payment for good", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          await store.reconcilePurchase(org, purchase(org, 100));
+          await store.reconcilePurchase(org, purchase(org, 40));
+          expect((await purchaseLot(f)).amountMicros).toBe(40 * CENT);
+          expect(await f.balance(org)).toBe(40 * CENT);
+          // A reading that lists the full amount again cannot raise it.
+          await store.reconcilePurchase(org, purchase(org, 100));
+          expect((await purchaseLot(f)).amountMicros).toBe(40 * CENT);
+          await expectInvariant(f, org);
+        }));
+
+      it("holds a disputed part and gives it back when the dispute is won", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          await store.reconcilePurchase(org, purchase(org, 100));
+          await store.reconcilePurchase(org, purchase(org, 100, { disputedCents: 30 }));
+          expect((await purchaseLot(f)).amountMicros).toBe(70 * CENT);
+          expect(await f.balance(org)).toBe(70 * CENT);
+          const entry = (await store.listEntries(org)).find(
+            (candidate) => candidate.source === `purchase:pay_${org}`,
+          );
+          expect(entry?.disputedMicros).toBe(30 * CENT);
+          await store.reconcilePurchase(org, purchase(org, 100));
+          expect((await purchaseLot(f)).amountMicros).toBe(100 * CENT);
+          expect(await f.balance(org)).toBe(100 * CENT);
+          await expectInvariant(f, org);
+        }));
+
+      it("loses a disputed part for good when the dispute is lost", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          await store.reconcilePurchase(org, purchase(org, 100));
+          await store.reconcilePurchase(org, purchase(org, 100, { disputedCents: 30 }));
+          await store.reconcilePurchase(org, purchase(org, 70));
+          await store.reconcilePurchase(org, purchase(org, 100));
+          expect((await purchaseLot(f)).amountMicros).toBe(70 * CENT);
+          expect(await f.balance(org)).toBe(70 * CENT);
+          await expectInvariant(f, org);
+        }));
+
+      it("charges a cut that spent value to other lots, and returns it when the dispute is won", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          const now = Date.now();
+          const reserve = (callId: string, amountMicros: number) =>
+            store.reserve({ organizationId: org, amountMicros, callId });
+          // The purchase expires first, so a reservation spends it before the grant.
+          await store.reconcilePurchase(
+            org,
+            purchase(org, 100, { expiresAt: new Date(now + HOUR).toISOString() }),
+          );
+          await store.addLot({
+            organizationId: org,
+            source: `grant:${org}`,
+            amountMicros: 500_000,
+            expiresAt: new Date(now + 3 * HOUR),
+          });
+          await reserve(`spend-${org}`, 900_000);
+          expect((await purchaseLot(f)).usedMicros).toBe(900_000);
+          // The dispute cuts 60 cents; the purchase had spent 90 of its 100.
+          await store.reconcilePurchase(org, purchase(org, 100, { disputedCents: 60 }));
+          const cut = await purchaseLot(f);
+          expect(cut.amountMicros).toBe(400_000);
+          expect(cut.availableMicros).toBe(0);
+          // The cut lot owes 500,000 (used beyond its amount): the grant paid it, so nothing is left.
+          expect(await f.balance(org)).toBe(
+            (await store.listLots(org)).reduce((sum, lot) => sum + lot.availableMicros, 0),
+          );
+          await store.reconcilePurchase(org, purchase(org, 100));
+          const won = await purchaseLot(f);
+          expect(won.amountMicros).toBe(1_000_000);
+          expect(await f.balance(org)).toBe(600_000);
+          await expectInvariant(f, org);
+        }));
+
+      it("expires a payment whose period already ended", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          await store.reconcilePurchase(
+            org,
+            purchase(org, 100, { expiresAt: new Date(Date.now() - HOUR).toISOString() }),
+          );
+          const lot = await purchaseLot(f);
+          expect(lot.availableMicros).toBe(0);
+          expect(lot.expiredMicros).toBe(100 * CENT);
+          expect(await f.balance(org)).toBe(0);
+          await expectInvariant(f, org);
+        }));
+
+      it("grants once under parallel reconciles", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          const results = await Promise.all(
+            Array.from({ length: 6 }, () => store.reconcilePurchase(org, purchase(org, 100))),
+          );
+          expect(results.filter((result) => result.grantedMicros > 0)).toHaveLength(1);
+          expect(await f.balance(org)).toBe(100 * CENT);
+          expect(await store.listLots(org)).toHaveLength(1);
+          await expectInvariant(f, org);
+        }));
+
+      it("skips a read older than the one that changed the purchase", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          const { read: older } = await store.beginPurchaseRead(org);
+          const { read: newer } = await store.beginPurchaseRead(org);
+          expect(newer).toBeGreaterThan(older);
+          // The newer read saw a dispute; the older one, finishing late, still lists it whole.
+          await store.reconcilePurchase(org, purchase(org, 100), { read: newer });
+          await store.reconcilePurchase(org, purchase(org, 100, { disputedCents: 30 }), {
+            read: newer,
+          });
+          await store.reconcilePurchase(org, purchase(org, 100), { read: older });
+          expect((await purchaseLot(f)).amountMicros).toBe(70 * CENT);
+          await expectInvariant(f, org);
+        }));
+
+      it("skips reads before one that finished, and still applies a newer one", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          const { read: first } = await store.beginPurchaseRead(org);
+          const { read: second } = await store.beginPurchaseRead(org);
+          await store.finishPurchaseRead(org, second);
+          expect(await store.reconcilePurchase(org, purchase(org, 100), { read: first })).toEqual({
+            grantedMicros: 0,
+          });
+          expect(await store.lotOfSource(org, `purchase:pay_${org}`)).toBeNull();
+          const { read: third } = await store.beginPurchaseRead(org);
+          expect(
+            (await store.reconcilePurchase(org, purchase(org, 100), { read: third })).grantedMicros,
+          ).toBe(100 * CENT);
+        }));
+
+      it("syncs every listed payment and reports whether one was new", async () => {
+        const f = await setup();
+        try {
+          const org = await f.newOrganization();
+          const list = [
+            { id: `a_${org}`, amountCents: 100 },
+            { id: `b_${org}`, amountCents: 50 },
+          ];
+          expect(await syncCreditPurchasesOnLedger(f.store, org, async () => list)).toBe(true);
+          expect(await syncCreditPurchasesOnLedger(f.store, org, async () => list)).toBe(false);
+          expect(await f.balance(org)).toBe(150 * CENT);
+        } finally {
+          await f.cleanup?.();
+        }
+      });
+    });
   });
 }
