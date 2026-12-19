@@ -100,7 +100,7 @@ import { cors } from "hono/cors";
 import { finishStalledOrganizationDeletions } from "./account/account-deletion.js";
 import { mountAccountImportRoute } from "./account/account-import.js";
 import { mountExportRoutes } from "./account/export-routes.js";
-import { mountAuthCapabilities } from "./auth/auth-capabilities.js";
+import { authDatabase, mountAuthCapabilities } from "./auth/auth-capabilities.js";
 import {
   authLibraryLogger,
   emptyAuthBodyAsJson,
@@ -497,6 +497,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const directory = await scimDirectory(prisma, env);
   const mcpAuth = await prepareMcpAuthorization(env, prisma);
   const auth = createAuth(prisma, {
+    database: authDatabase(dal),
     mcpOAuthPlugins: mcpAuth?.plugins,
     directoryProvisioning: Boolean(directory),
     apiKeyRequestsPerMinute: env.apiKeyRequestsPerMinute,
