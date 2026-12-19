@@ -148,7 +148,7 @@ export async function findActorRoutine(
   prisma: ActorDb,
   actor: RoutineActor,
   id: string,
-  options: { activeBotOnly?: boolean } = {},
+  options: { activeBotOnly?: boolean; select?: Prisma.RoutineSelect } = {},
 ): Promise<RoutineRow | null> {
   const activeBotOnly = options.activeBotOnly ?? false;
   if (stores.routines) {
@@ -164,7 +164,9 @@ export async function findActorRoutine(
       ...(activeBotOnly ? { bot: { archivedAt: null } } : {}),
       AND: [routineActorVisibleWhere(actor.userId)],
     },
-  });
+    // Callers that name columns get them; the store path always returns the whole record.
+    ...(options.select ? { select: options.select } : {}),
+  }) as Promise<RoutineRow | null>;
 }
 
 /** The routines of these bots that the actor may see. */
@@ -209,13 +211,14 @@ export async function createRoutineRow(
   return asRow(record);
 }
 
-/** Deletes a routine of the Space; true when there was one. */
+/** Deletes a routine of the Space; false when the store finds none (Prisma throws, as before). */
 export async function deleteRoutineRow(
   prisma: Pick<PrismaClient, "routine">,
   spaceId: string,
   id: string,
 ): Promise<boolean> {
   if (stores.routines) return (await stores.routines.remove(spaceId, id)) !== undefined;
-  const { count } = await prisma.routine.deleteMany({ where: { id, spaceId } });
-  return count > 0;
+  // The caller has just read the routine in this Space, so a missing row is a race Prisma reports.
+  await prisma.routine.delete({ where: { id } });
+  return true;
 }

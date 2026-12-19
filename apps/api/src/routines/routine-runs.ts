@@ -13,7 +13,10 @@ export async function listRoutineRuns(
   before?: RoutineRunCursor,
   limit = ROUTINE_HISTORY_PAGE_SIZE,
 ): Promise<RoutineHistory> {
-  const routine = await findActorRoutine(prisma, actor, routineId, { activeBotOnly: true });
+  const routine = await findActorRoutine(prisma, actor, routineId, {
+    activeBotOnly: true,
+    select: { botId: true },
+  });
   if (!routine) throw new ORPCError("NOT_FOUND");
 
   const rows = await prisma.run.findMany({

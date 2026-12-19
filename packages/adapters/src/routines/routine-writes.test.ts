@@ -19,12 +19,15 @@ const row = (over: Record<string, unknown> = {}) => ({
 
 const store = { get: vi.fn(), list: vi.fn(), create: vi.fn(), remove: vi.fn() };
 const prisma = {
-  routine: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
+  routine: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), delete: vi.fn() },
   bot: { findMany: vi.fn() },
   thread: { findMany: vi.fn() },
 } as never;
 const p = prisma as unknown as {
-  routine: Record<string, ReturnType<typeof vi.fn>>;
+  routine: Record<string, ReturnType<typeof vi.fn>> & {
+    findFirst: ReturnType<typeof vi.fn>;
+    delete: ReturnType<typeof vi.fn>;
+  };
   bot: { findMany: ReturnType<typeof vi.fn> };
   thread: { findMany: ReturnType<typeof vi.fn> };
 };
@@ -38,7 +41,6 @@ beforeEach(() => {
 describe("routine writes and actor reads without the stores", () => {
   it("run today's Prisma queries", async () => {
     p.routine.findFirst.mockResolvedValue(row());
-    p.routine.deleteMany.mockResolvedValue({ count: 1 });
     expect(await findActorRoutine(prisma, actor, "r1", { activeBotOnly: true })).toEqual(row());
     expect(p.routine.findFirst.mock.calls[0]?.[0].where).toMatchObject({
       id: "r1",
@@ -46,7 +48,7 @@ describe("routine writes and actor reads without the stores", () => {
       bot: { archivedAt: null },
     });
     expect(await deleteRoutineRow(prisma, "s1", "r1")).toBe(true);
-    expect(p.routine.deleteMany).toHaveBeenCalledWith({ where: { id: "r1", spaceId: "s1" } });
+    expect(p.routine.delete).toHaveBeenCalledWith({ where: { id: "r1" } });
     await createRoutineRow(prisma, { name: "n" } as never);
     expect(p.routine.create).toHaveBeenCalledWith({ data: { name: "n" } });
   });
