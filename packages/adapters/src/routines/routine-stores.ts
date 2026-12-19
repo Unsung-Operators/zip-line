@@ -34,7 +34,7 @@ export async function routineOwnerId(
   return (await readRoutineOwner(prisma, routine.id))?.userId ?? null;
 }
 
-export type RoutineScheduleView = Pick<
+type RoutineScheduleView = Pick<
   RoutineRecord,
   "name" | "timezone" | "watch" | "endsAt" | "active" | "nextRunAt"
 > & { crons: string[] };
