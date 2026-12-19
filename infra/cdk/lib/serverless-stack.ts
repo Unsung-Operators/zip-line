@@ -230,7 +230,13 @@ export class ZiplineServerlessStack extends Stack {
       : undefined;
     const executors = {} as Record<string, lambda.Function>;
     for (const { name: tier, memoryMb } of config.runSizes) {
-      const exec = fn(`Executor${tier}`, `executor-${tier}`, memoryMb, Duration.minutes(15), executorCode);
+      const exec = fn(
+        `Executor${tier}`,
+        `executor-${tier}`,
+        memoryMb,
+        Duration.minutes(15),
+        executorCode,
+      );
       table.grantReadWriteData(exec);
       connections.grantReadData(exec);
       bus.grantPublish(exec);

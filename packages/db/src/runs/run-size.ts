@@ -26,7 +26,8 @@ export function assignRunSize(
       { webhook: run.runSize, thread: run.thread.runSize, bot: run.bot.runSize },
       deploymentDefault,
     );
-    if (size !== run.runSize) await prisma.run.update({ where: { id: runId }, data: { runSize: size } });
+    if (size !== run.runSize)
+      await prisma.run.update({ where: { id: runId }, data: { runSize: size } });
     return size;
   });
 }

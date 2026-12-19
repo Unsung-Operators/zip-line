@@ -18,7 +18,9 @@ export function offeredRunSizes(env: SizeEnv): string[] {
     .split(",")
     .map((item) => normalizeRunSize(item))
     .filter((item): item is string => item !== null);
-  return listed.length > 0 ? RUN_SIZE_TIERS.filter((tier) => listed.includes(tier)) : RUN_SIZE_TIERS;
+  return listed.length > 0
+    ? RUN_SIZE_TIERS.filter((tier) => listed.includes(tier))
+    : RUN_SIZE_TIERS;
 }
 
 /** The deployment default: `LAMBDA_RUN_SIZE_DEFAULT` when offered, else 512 MB, else the smallest offered. */
@@ -26,7 +28,9 @@ export function deploymentRunSize(env: SizeEnv): string {
   const offered = offeredRunSizes(env);
   const configured = normalizeRunSize(env.LAMBDA_RUN_SIZE_DEFAULT);
   if (configured && offered.includes(configured)) return configured;
-  return offered.includes(FALLBACK_RUN_SIZE) ? FALLBACK_RUN_SIZE : (offered[0] ?? FALLBACK_RUN_SIZE);
+  return offered.includes(FALLBACK_RUN_SIZE)
+    ? FALLBACK_RUN_SIZE
+    : (offered[0] ?? FALLBACK_RUN_SIZE);
 }
 
 /** Whether agent runs execute on Lambda (`RUN_EXECUTOR=lambda`); anything else keeps today's executor. */

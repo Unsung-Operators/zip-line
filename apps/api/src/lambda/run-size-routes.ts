@@ -58,11 +58,7 @@ export function mountRunSizeRoutes(
     if (size instanceof Response) return size;
     const botId = c.req.param("botId");
     const saved = await runAsTenant(actor, () =>
-      setBotRunSize(
-        deps.prisma,
-        { botId, spaceId: actor.spaceId, userId: actor.userId },
-        size,
-      ),
+      setBotRunSize(deps.prisma, { botId, spaceId: actor.spaceId, userId: actor.userId }, size),
     );
     return saved ? c.json({ size }, 200, NO_STORE) : c.json({ error: "Not found" }, 404, NO_STORE);
   });

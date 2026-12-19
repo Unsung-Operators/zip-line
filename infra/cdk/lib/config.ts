@@ -20,7 +20,8 @@ export interface ZiplineConfig {
   runExecutor: "local" | "lambda";
 }
 
-const DEFAULT_RUN_SIZES = "256mb=256,512mb=512,1gb=1024,2gb=2048,3gb=3072,4gb=4096,6gb=6144,8gb=8192,10gb=10240";
+const DEFAULT_RUN_SIZES =
+  "256mb=256,512mb=512,1gb=1024,2gb=2048,3gb=3072,4gb=4096,6gb=6144,8gb=8192,10gb=10240";
 
 export const DEFAULT_ACCOUNT = "840854325365";
 export const DEFAULT_REGION = "us-east-1";
@@ -67,7 +68,12 @@ function readRunSizes(env: NodeJS.ProcessEnv) {
   const runSizes = (env.ZIPLINE_RUN_SIZES?.trim() || DEFAULT_RUN_SIZES).split(",").map((pair) => {
     const [name = "", mb = ""] = pair.trim().split("=");
     const memoryMb = Number(mb);
-    if (!/^[a-z0-9]+$/.test(name) || !Number.isInteger(memoryMb) || memoryMb < 128 || memoryMb > 10240)
+    if (
+      !/^[a-z0-9]+$/.test(name) ||
+      !Number.isInteger(memoryMb) ||
+      memoryMb < 128 ||
+      memoryMb > 10240
+    )
       throw new Error(`ZIPLINE_RUN_SIZES entries look like 512mb=512 (128-10240 MB): ${pair}`);
     return { name, memoryMb };
   });

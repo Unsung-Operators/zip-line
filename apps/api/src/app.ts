@@ -162,10 +162,10 @@ import {
   pluginSubmissionRoutes,
   withListedServers,
 } from "./integrations/plugin-submissions.js";
+import { mountRunSizeRoutes } from "./lambda/run-size-routes.js";
 import { mountMeetingCalendarHttp } from "./meetings/calendar/calendar-routes.js";
 import { createMeetingAnswers } from "./meetings/meeting-answers.js";
 import { mountMeetingWebhook } from "./meetings/meeting-routes.js";
-import { mountRunSizeRoutes } from "./lambda/run-size-routes.js";
 import { messagingRouterStatus, startMessagingRuntime } from "./messaging/messaging-runtime.js";
 import { mountSlackInstallCallback } from "./messaging/messaging-webhook.js";
 import { settleWithTimeout } from "./messaging/team-chat-startup.js";

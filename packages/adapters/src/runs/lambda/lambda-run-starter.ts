@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { deploymentRunSize, lambdaExecutorEnabled } from "@rakazo/contracts";
-import { assignRunSize, type PrismaClient } from "@rakazo/db";
+import type { PrismaClient } from "@rakazo/db";
+import { assignRunSize } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { RunStarter } from "../wakeups/run-wakeup.js";
 
@@ -50,7 +51,11 @@ class LambdaRunStarter extends RunStarter {
 
   private async dispatch(runId: string): Promise<void> {
     try {
-      const size = await assignRunSize(this.lambda.prisma, runId, deploymentRunSize(this.lambda.env));
+      const size = await assignRunSize(
+        this.lambda.prisma,
+        runId,
+        deploymentRunSize(this.lambda.env),
+      );
       if (!size) return;
       await this.lambda.bus.publish(
         RUN_TOPIC,
