@@ -254,9 +254,7 @@ async function main() {
   });
   const phoneCalls = await configuredPhoneCalls({ prisma, events, jobs, realtime, notifications });
   // Only the run executor Lambda continues runs across invocations (S4, #15).
-  const continuations = inExecutorLambda()
-    ? new RunContinuations(prisma, process.env)
-    : undefined;
+  const continuations = inExecutorLambda() ? new RunContinuations(prisma, process.env) : undefined;
   const { executor, jobHandlers, messagingDelivery, teamChat } = createRunRuntime(env, connectors, {
     analytics,
     phoneCalls,

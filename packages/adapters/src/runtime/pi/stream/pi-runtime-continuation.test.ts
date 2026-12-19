@@ -136,7 +136,7 @@ describe("run continuation across invocations", () => {
     script(["a", "b", "b2", undefined]);
     const moving = new AbortController();
     let held = false;
-    const first = request({
+    const first: AgentRunRequest = request({
       yieldSignal: moving.signal,
       holdTool: (name) => {
         if (name !== "list_files" || held || paths(first).length === 0) return undefined;
