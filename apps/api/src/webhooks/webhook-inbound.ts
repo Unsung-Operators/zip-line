@@ -17,7 +17,7 @@ import {
 import type { MessageBlock } from "@rakazo/contracts";
 import type { RoutineEvent } from "@rakazo/core";
 import { inboundRoutineBlock, jsonEventField } from "@rakazo/core";
-import type { Prisma, PrismaClient, SendUserMessageInput } from "@rakazo/db";
+import type { PrismaClient, SendUserMessageInput } from "@rakazo/db";
 import {
   accountDeactivated,
   ChatMovedError,
@@ -311,24 +311,7 @@ export async function webhookDeliveryResponse(
   }
 }
 
-export function inboundRoutineOwnerWhere(
-  userId: string,
-  threadId: string,
-): Prisma.RoutineWhereInput {
-  return {
-    userId,
-    OR: [
-      { memberUserId: null },
-      {
-        memberUserId: userId,
-        bot: {
-          conversationMode: "private",
-          memberThreads: { some: { id: threadId, memberUserId: userId } },
-        },
-      },
-    ],
-  };
-}
+export { inboundRoutineOwnerWhere } from "@rakazo/db";
 
 export async function deliverWebhookEvent(
   deps: Pick<WebhookDeps, "events" | "jobs"> & Partial<Pick<WebhookDeps, "prisma">>,

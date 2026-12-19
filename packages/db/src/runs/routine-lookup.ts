@@ -42,3 +42,8 @@ export function readRoutinePrompt(
     select: { prompt: true },
   });
 }
+
+/** The whole routine by id, or null (the query behind `routineById` without the RoutineStore). */
+export function findRoutineRow(prisma: Pick<PrismaClient, "routine">, id: string) {
+  return prisma.routine.findUnique({ where: { id } });
+}

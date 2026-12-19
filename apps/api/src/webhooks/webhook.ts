@@ -1,5 +1,5 @@
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
-import { storedRoutinesStartedBy } from "@rakazo/adapters";
+import { inboundRoutineCandidates, storedRoutinesStartedBy } from "@rakazo/adapters";
 import { INBOUND_ROUTINE_MAX } from "@rakazo/core";
 import { hasValidBearerToken } from "@rakazo/core/node/secrets-guard";
 import { spacePaused } from "@rakazo/db";
@@ -10,7 +10,6 @@ import { mountGithubWebhookRoute } from "./github-webhook.js";
 import type { WebhookDeps, WebhookSecretCache } from "./webhook-inbound.js";
 import {
   deliverWebhookEvent,
-  inboundRoutineOwnerWhere,
   loadWebhookTarget,
   parseWebhookPayload,
   WEBHOOK_MAX_BODY_BYTES,
@@ -90,28 +89,16 @@ export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps) {
     }
     const raw = new TextDecoder().decode(bytes);
 
-    const candidates = await deps.prisma.routine.findMany({
-      where: {
-        botId: target.bot.id,
+    const candidates = await inboundRoutineCandidates(
+      deps.prisma,
+      {
         spaceId: target.bot.spaceId,
-        // The delivery runs as the bot's creator, so only their own routines may ride on it.
-        ...inboundRoutineOwnerWhere(target.bot.userId, target.threadId),
-        active: true,
-        webhookEnabled: true,
+        botId: target.bot.id,
+        userId: target.bot.userId,
+        threadId: target.threadId,
       },
-      select: {
-        id: true,
-        name: true,
-        prompt: true,
-        modelProvider: true,
-        modelId: true,
-        thinkingLevel: true,
-        eventFilters: true,
-        memberUserId: true,
-        threadMode: true,
-      },
-      orderBy: { updatedAt: "desc" },
-    });
+      { kind: "webhook" },
+    );
     if (candidates.length === 0) {
       return c.json({ ok: true, ignored: true });
     }

@@ -1,11 +1,15 @@
 import type { JobPublisher, MessagingInboundMessage } from "@rakazo/adapter-kit";
 import { teamChatEngageJobKey } from "@rakazo/adapter-kit";
-import { messagingWakeIdempotencyKey, storedRoutinesStartedBy } from "@rakazo/adapters";
+import {
+  inboundRoutineCandidates,
+  messagingWakeIdempotencyKey,
+  storedRoutinesStartedBy,
+} from "@rakazo/adapters";
 import type { EventFieldValue, RoutineEvent } from "@rakazo/core";
 import { messageBlockForArtifact, sanitizeMessagingLabel } from "@rakazo/core";
 import type { Prisma, ProvisionedMessagingIdentity } from "@rakazo/db";
 import { accountDeactivated, SendClaimLostError } from "@rakazo/db";
-import { deliverWebhookEvent, inboundRoutineOwnerWhere } from "../webhooks/webhook-inbound.js";
+import { deliverWebhookEvent } from "../webhooks/webhook-inbound.js";
 import { formatMessagingEventPrompt } from "./inbound-delivery.prompt.js";
 import type { MessagingInboundDeps, StoredAttachment } from "./messaging-inbound.js";
 
@@ -45,27 +49,16 @@ export async function wakeMessageRoutines(
     externalMessageId?: string;
   },
 ): Promise<boolean> {
-  const candidates = await deps.prisma.routine.findMany({
-    where: {
-      botId: target.botId,
+  const candidates = await inboundRoutineCandidates(
+    deps.prisma,
+    {
       spaceId: target.spaceId,
-      // The wake runs as the identity's person, so only their own routines may ride on it.
-      ...inboundRoutineOwnerWhere(target.userId, target.threadId),
-      active: true,
-      messageProvider: event.provider,
+      botId: target.botId,
+      userId: target.userId,
+      threadId: target.threadId,
     },
-    select: {
-      id: true,
-      name: true,
-      prompt: true,
-      modelProvider: true,
-      modelId: true,
-      thinkingLevel: true,
-      eventFilters: true,
-      memberUserId: true,
-    },
-    orderBy: { updatedAt: "desc" },
-  });
+    { kind: "message", provider: event.provider },
+  );
   // A message no routine asks for gets the bot's normal reply, as when it has no routine. What
   // was said in a voice message counts as its text.
   const said = options?.artifacts?.map((artifact) => artifact.transcript ?? "") ?? [];
