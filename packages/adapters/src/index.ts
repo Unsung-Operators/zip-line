@@ -307,6 +307,7 @@ export * from "./runs/assembly/run-runtime.js";
 export { createRunTrustLoaders } from "./runs/assembly/run-trust.js";
 export * from "./runs/executor/executor.js";
 export * from "./runs/labs-env.js";
+export * from "./runs/lambda/lambda-run-starter.js";
 export { notifyMemberMessage, notifyMemorySuggestion } from "./runs/lifecycle/run-notifications.js";
 export { loadRunOrigin } from "./runs/lifecycle/run-origin.js";
 export * from "./runs/lifecycle/work-activity.js";

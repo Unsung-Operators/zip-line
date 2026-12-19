@@ -7,24 +7,29 @@ const req = (url: string, header?: string) => ({
 });
 
 describe("requestedRunSize", () => {
-  it("ignores the size when no allow list is set", () => {
-    expect(requestedRunSize(req("http://x/a?size=bogus"), undefined)).toEqual({
+  it("reads nothing unless the Lambda executor or a size list is configured", () => {
+    expect(requestedRunSize(req("http://x/a?size=bogus"), {})).toEqual({
       ok: true,
       size: undefined,
     });
   });
-  it("accepts an allowed size from the query or header", () => {
-    expect(requestedRunSize(req("http://x/a?size=Large"), "small,large")).toEqual({
+
+  it("accepts an offered size from the query or header", () => {
+    const env = { RUN_EXECUTOR: "lambda" };
+    expect(requestedRunSize(req("http://x/a?size=2GB"), env)).toEqual({ ok: true, size: "2gb" });
+    expect(requestedRunSize(req("http://x/a", "512mb"), env)).toEqual({
       ok: true,
-      size: "large",
+      size: "512mb",
     });
-    expect(requestedRunSize(req("http://x/a", "small"), "small")).toEqual({
-      ok: true,
-      size: "small",
-    });
+    expect(requestedRunSize(req("http://x/a"), env)).toEqual({ ok: true, size: undefined });
   });
-  it("rejects sizes outside the allow list or unknown", () => {
-    expect(requestedRunSize(req("http://x/a?size=large"), "small").ok).toBe(false);
-    expect(requestedRunSize(req("http://x/a?size=huge"), "huge,small").ok).toBe(false);
+
+  it("rejects sizes that are unknown or outside the list", () => {
+    expect(requestedRunSize(req("http://x/a?size=huge"), { RUN_EXECUTOR: "lambda" }).ok).toBe(
+      false,
+    );
+    expect(requestedRunSize(req("http://x/a?size=4gb"), { LAMBDA_RUN_SIZES: "1gb,2gb" }).ok).toBe(
+      false,
+    );
   });
 });

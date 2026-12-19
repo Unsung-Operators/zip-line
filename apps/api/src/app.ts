@@ -45,6 +45,7 @@ import {
   createRunReconciler,
   createRunRuntime,
   createRunSandbox,
+  createRunStarter,
   createTicketChangeNotifier,
   drainRuns,
   fetchGitHubRepo,
@@ -57,7 +58,6 @@ import {
   RemoteDiskAgentHomeStore,
   RUN_DRAIN_MS,
   RunJobPublisher,
-  RunStarter,
   resolveDeploymentModel,
   ScriptedAgentRuntime,
   SpaceMemoryProviderResolver,
@@ -158,6 +158,7 @@ import {
   pluginSubmissionRoutes,
   withListedServers,
 } from "./integrations/plugin-submissions.js";
+import { mountRunSizeRoutes } from "./lambda/run-size-routes.js";
 import { mountMeetingCalendarHttp } from "./meetings/calendar/calendar-routes.js";
 import { createMeetingAnswers } from "./meetings/meeting-answers.js";
 import { mountMeetingWebhook } from "./meetings/meeting-routes.js";
@@ -308,7 +309,13 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const shutdown = new AbortController();
   const runDrain = drainRuns(shutdown.signal, RUN_DRAIN_MS);
   // Chat starts in the process that receives it; the worker only takes what this one can't.
-  const runs = inMemoryJobs ? undefined : new RunStarter(realtime, { signal: shutdown.signal });
+  const runs = inMemoryJobs
+    ? undefined
+    : createRunStarter(
+        realtime,
+        { signal: shutdown.signal },
+        { prisma, bus: () => createBusFromEnv(), env: process.env },
+      );
   const baseJobs =
     inMemoryJobs ??
     new RunJobPublisher(
@@ -864,6 +871,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     sessionActor,
     env,
   });
+  mountRunSizeRoutes(app, { prisma, sessionActor, env });
   mountVoiceHttpRoutes(app, { prisma, secrets, env }, (c) => sessionActor(c.req.raw), env);
   mountAccountImportRoute(
     app,

@@ -43,6 +43,7 @@ export type WebhookEvents = {
     trigger: "webhook";
     clientNonce?: string;
     allowParallelRun?: boolean;
+    runSize?: string;
     modelPin?: {
       modelProvider: string;
       modelId: string;
@@ -339,6 +340,8 @@ export async function deliverWebhookEvent(
     ownerChat?: boolean;
     /** The sender's own choice of thread, which replaces every routine's mode for this delivery. */
     thread?: WebhookThreadDirective | null;
+    /** Lambda executor size the sender asked for; it wins over the thread and the bot. */
+    runSize?: string;
   },
 ) {
   const owner = { botId: target.bot.id, spaceId: target.bot.spaceId, userId: target.bot.userId };
@@ -386,6 +389,7 @@ export async function deliverWebhookEvent(
       trigger: "webhook",
       clientNonce,
       ...(input.allowParallelRun ? { allowParallelRun: true } : {}),
+      ...(input.runSize ? { runSize: input.runSize } : {}),
       ...(pin.modelProvider && pin.modelId
         ? {
             modelPin: {

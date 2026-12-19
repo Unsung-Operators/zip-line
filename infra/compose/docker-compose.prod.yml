@@ -22,6 +22,9 @@ x-app-environment: &app-environment # Runtime
   REALTIME_WS_SECRET:
   REALTIME_WS_SECRET_ARN:
   DYNAMODB_TABLE:
+  RUN_EXECUTOR:
+  LAMBDA_RUN_SIZES:
+  LAMBDA_RUN_SIZE_DEFAULT:
   DB_POOL_MAX:
   DATA_DIR: /data
   ENCRYPTION_KEY:
@@ -593,7 +596,6 @@ services:
       replicas: ${RAKAZO_API_REPLICAS:-1}
     environment:
       <<: *app-environment
-      LAMBDA_RUN_SIZES:
       ACCOUNT_ORG_BOT_MODE:
       CREDIT_WALLET_MODE:
       CREDIT_LEDGER_MODE:

@@ -192,6 +192,9 @@ services:
       REALTIME_WS_SECRET:
       REALTIME_WS_SECRET_ARN:
       DYNAMODB_TABLE:
+      RUN_EXECUTOR:
+      LAMBDA_RUN_SIZES:
+      LAMBDA_RUN_SIZE_DEFAULT:
       DB_POOL_MAX:
       DATA_DIR: /data
       ENCRYPTION_KEY:
@@ -564,7 +567,6 @@ services:
       https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
       no_proxy: ${no_proxy:-${NO_PROXY:-}}
       RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS:
-      LAMBDA_RUN_SIZES:
       ACCOUNT_ORG_BOT_MODE:
       CREDIT_WALLET_MODE:
       CREDIT_LEDGER_MODE:
@@ -698,6 +700,9 @@ services:
       REALTIME_WS_SECRET:
       REALTIME_WS_SECRET_ARN:
       DYNAMODB_TABLE:
+      RUN_EXECUTOR:
+      LAMBDA_RUN_SIZES:
+      LAMBDA_RUN_SIZE_DEFAULT:
       DB_POOL_MAX:
       DATA_DIR: /data
       ENCRYPTION_KEY:

@@ -12,7 +12,16 @@ export interface ZiplineConfig {
   reconcilerTickMinutes: number;
   /** Browser origins the HTTP API allows with credentials (ZIPLINE_CORS_ORIGINS, comma-separated); empty adds no CORS. */
   corsOrigins: string[];
+  /** Executor size tiers, one Lambda function each (ZIPLINE_RUN_SIZES, `name=MB` pairs); the list is easy to change. */
+  runSizes: { name: string; memoryMb: number }[];
+  /** The tier a run starts on when nothing more specific is set (ZIPLINE_RUN_SIZE_DEFAULT). */
+  defaultRunSize: string;
+  /** `lambda` sets RUN_EXECUTOR=lambda on the API, worker and executors; `local` (default) keeps runs in-process. */
+  runExecutor: "local" | "lambda";
 }
+
+const DEFAULT_RUN_SIZES =
+  "256mb=256,512mb=512,1gb=1024,2gb=2048,3gb=3072,4gb=4096,6gb=6144,8gb=8192,10gb=10240";
 
 export const DEFAULT_ACCOUNT = "840854325365";
 export const DEFAULT_REGION = "us-east-1";
@@ -34,6 +43,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ZiplineConfig 
       .split(",")
       .map((origin) => origin.trim())
       .filter(Boolean),
+    ...readRunSizes(env),
   };
 }
 
@@ -52,4 +62,26 @@ function readTickMinutes(value: string | undefined): number {
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 5)
     throw new Error(`ZIPLINE_RECONCILER_TICK_MINUTES must be a whole number from 1 to 5: ${value}`);
   return minutes;
+}
+
+function readRunSizes(env: NodeJS.ProcessEnv) {
+  const runSizes = (env.ZIPLINE_RUN_SIZES?.trim() || DEFAULT_RUN_SIZES).split(",").map((pair) => {
+    const [name = "", mb = ""] = pair.trim().split("=");
+    const memoryMb = Number(mb);
+    if (
+      !/^[a-z0-9]+$/.test(name) ||
+      !Number.isInteger(memoryMb) ||
+      memoryMb < 128 ||
+      memoryMb > 10240
+    )
+      throw new Error(`ZIPLINE_RUN_SIZES entries look like 512mb=512 (128-10240 MB): ${pair}`);
+    return { name, memoryMb };
+  });
+  const defaultRunSize = env.ZIPLINE_RUN_SIZE_DEFAULT?.trim() || "512mb";
+  if (!runSizes.some((size) => size.name === defaultRunSize))
+    throw new Error(`ZIPLINE_RUN_SIZE_DEFAULT must be one of ZIPLINE_RUN_SIZES: ${defaultRunSize}`);
+  const executor = env.ZIPLINE_RUN_EXECUTOR?.trim().toLowerCase() || "local";
+  if (executor !== "local" && executor !== "lambda")
+    throw new Error(`ZIPLINE_RUN_EXECUTOR must be local or lambda: ${executor}`);
+  return { runSizes, defaultRunSize, runExecutor: executor } as const;
 }

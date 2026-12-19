@@ -24,13 +24,14 @@ pnpm run synth    # no AWS credentials needed: account and region are fixed, no 
 
 ## What it creates (stack `zipline-<stage>-serverless`)
 
-- SNS topic `-bus` fanning out to SQS queues `-jobs`, `-runs`, `-wakeups`, `-fanout` (raw delivery,
-  filtered by the `kind` message attribute), each with a DLQ.
+- SNS topic `-bus` fanning out to SQS queues `-jobs`, `-wakeups`, `-fanout` (raw delivery,
+  filtered by the `kind` message attribute) and one `-run-<size>` queue per executor size (filtered by
+  `kind` and `size`), each with a DLQ.
 - DynamoDB tables `-main` (pk/sk + gsi1, TTL, stream) and `-ws-connections`, on demand.
 - S3 buckets `-workspace-cache-<account>` (30-day expiry) and `-payloads-<account>` (7-day), private.
 - Placeholder Lambdas (inline code): `-api` behind an HTTP API, `-socket` behind a WebSocket API,
   `-worker` on the jobs/wakeups/fanout queues, and run executors per size tier
-  (`-executor-small|medium|large|xlarge`: 512 MB / 2 GB / 4 GB / 10 GB, 15 min). Real code lands in #13/#14; `-socket` runs the real router (#7) once `scripts/build-socket-lambda.mjs` has bundled it (the `build` step in `cdk.json`, needs the repo's dependencies installed).
+  (`-executor-<size>`, 15 min; sizes from `ZIPLINE_RUN_SIZES`, default 256 MB to 10 GB, see `docs/s3-run-executor-lambda.md`). The executors run the real worker once `scripts/build-executor-lambda.mjs` has bundled it; `-socket` runs the real router (#7) once `scripts/build-socket-lambda.mjs` has bundled it (the `build` step in `cdk.json`, needs the repo's dependencies installed).
 - EventBridge Scheduler group `-routines` and role `-scheduler` (may publish to the bus only).
 - Least-privilege grants per function, log groups with retention. No VPC, NAT, EC2, RDS or EFS.
 

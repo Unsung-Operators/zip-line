@@ -237,6 +237,8 @@ export interface SendUserMessageInput {
   createRun?: boolean;
   /** When true, start a new run even if the bot is already busy (team-chat delivery). */
   allowParallelRun?: boolean;
+  /** Lambda executor size the sender asked for; stored on the run it starts. */
+  runSize?: string;
   /** Model every routine in an inbound delivery agreed on. */
   modelPin?: {
     modelProvider: string;
@@ -611,6 +613,7 @@ export async function sendUserMessage(
             trigger: input.trigger,
             clientNonce: input.clientNonce ? `send:${message.id}` : undefined,
             sourceMessageId: message.id,
+            ...(input.runSize ? { runSize: input.runSize } : {}),
             ...(input.modelPin
               ? {
                   modelProvider: input.modelPin.modelProvider,
