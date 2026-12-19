@@ -254,6 +254,33 @@ test("the API and executors read DATABASE_URL and other secrets from ZIPLINE_ENV
   assert.throws(() => template({ ZIPLINE_DB_POOL_MAX: "0" }), /ZIPLINE_DB_POOL_MAX/);
 });
 
+test("ZIPLINE_CHAT_STORE=dynamodb points the API and executors at the table, with no Postgres settings", () => {
+  const arn = "arn:aws:secretsmanager:us-east-1:840854325365:secret:zipline-nonprod-env-AbCdEf";
+  const varsOf = (env: Record<string, string>, role: string) => {
+    const fns = Object.values(template(env).template.findResources("AWS::Lambda::Function")) as {
+      Properties: { FunctionName: string; Environment?: { Variables: Record<string, string> } };
+    }[];
+    return fns.find((f) => f.Properties.FunctionName === `zipline-nonprod-${role}`)?.Properties
+      .Environment?.Variables;
+  };
+  const off = varsOf({ ZIPLINE_ENV_SECRET_ARN: arn }, "api");
+  assert.equal(off?.CHAT_STORE_MODE, undefined);
+  assert.equal(off?.DB_POOL_MAX, "2");
+  for (const role of ["api", "executor-512mb"]) {
+    const vars = varsOf({ ZIPLINE_ENV_SECRET_ARN: arn, ZIPLINE_CHAT_STORE: "dynamodb" }, role);
+    assert.equal(vars?.DB_BACKEND, "dynamodb", role);
+    assert.equal(vars?.CHAT_STORE_MODE, "dal", role);
+    assert.equal(vars?.AUTH_STORE_MODE, "dal", role);
+    assert.equal(vars?.SPACE_DIRECTORY_MODE, "dal", role);
+    assert.equal(vars?.RUN_EXECUTOR, "lambda", role);
+    assert.ok(vars?.DYNAMODB_TABLE, role);
+    assert.equal(vars?.DB_POOL_MAX, undefined, role);
+    assert.ok(!JSON.stringify(vars).includes("DATABASE_URL"), role);
+  }
+  assert.throws(() => template({ ZIPLINE_CHAT_STORE: "dynamodb" }), /ZIPLINE_ENV_SECRET_ARN/);
+  assert.throws(() => template({ ZIPLINE_CHAT_STORE: "mongo" }), /ZIPLINE_CHAT_STORE/);
+});
+
 test("deploy.env supplies settings that the environment may override, and blanks are unset", async () => {
   const { readDeployEnv } = await import("../bin/zipline.js");
   const { mkdtempSync, writeFileSync } = await import("node:fs");

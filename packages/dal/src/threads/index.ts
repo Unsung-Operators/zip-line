@@ -81,4 +81,4 @@ registerStore(MAIN_CHAT_STORE, {
   },
 });
 
-export { createDynamoThreadEvents } from "./thread-events.dynamodb.js";
+export { createDynamoThreadEvents, DynamoChatUnsupportedError } from "./thread-events.dynamodb.js";

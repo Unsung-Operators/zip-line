@@ -22,6 +22,8 @@ export interface ZiplineConfig {
   envSecretArn: string;
   /** Postgres connections each API or executor environment may open (ZIPLINE_DB_POOL_MAX, default 2). */
   dbPoolMax: number;
+  /** `dynamodb` (ZIPLINE_CHAT_STORE) runs the API and executors on the DynamoDB chat path with no PostgreSQL; default `postgres` changes nothing. */
+  chatStore: "postgres" | "dynamodb";
   /** S4 settings passed to the executors when set: ZIPLINE_RUN_CONTINUE_AT, ZIPLINE_RUN_AUTO_UPSIZE, ZIPLINE_RUN_SIZE_WORK. */
   continuation: Record<string, string>;
 }
@@ -37,6 +39,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ZiplineConfig 
   if (!/^[a-z][a-z0-9-]{1,20}$/.test(stage)) {
     throw new Error(`ZIPLINE_STAGE must be lowercase letters, digits and dashes: ${stage}`);
   }
+  if (
+    readChatStore(env.ZIPLINE_CHAT_STORE) === "dynamodb" &&
+    !readSecretArn(env.ZIPLINE_ENV_SECRET_ARN)
+  ) {
+    throw new Error(
+      "ZIPLINE_CHAT_STORE=dynamodb needs ZIPLINE_ENV_SECRET_ARN (AUTH_SECRET and the model key)",
+    );
+  }
   return {
     stage,
     // Hardcoded defaults: no context lookups, so synth needs no AWS credentials.
@@ -50,6 +60,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ZiplineConfig 
       .map((origin) => origin.trim())
       .filter(Boolean),
     ...readRunSizes(env),
+    chatStore: readChatStore(env.ZIPLINE_CHAT_STORE),
     envSecretArn: readSecretArn(env.ZIPLINE_ENV_SECRET_ARN),
     dbPoolMax: readPoolMax(env.ZIPLINE_DB_POOL_MAX),
     continuation: readContinuation(env),
@@ -93,6 +104,13 @@ function readRunSizes(env: NodeJS.ProcessEnv) {
   if (executor !== "local" && executor !== "lambda")
     throw new Error(`ZIPLINE_RUN_EXECUTOR must be local or lambda: ${executor}`);
   return { runSizes, defaultRunSize, runExecutor: executor } as const;
+}
+
+function readChatStore(value: string | undefined): "postgres" | "dynamodb" {
+  const store = value?.trim().toLowerCase() || "postgres";
+  if (store !== "postgres" && store !== "dynamodb")
+    throw new Error(`ZIPLINE_CHAT_STORE must be postgres or dynamodb: ${value}`);
+  return store;
 }
 
 function readSecretArn(value: string | undefined): string {

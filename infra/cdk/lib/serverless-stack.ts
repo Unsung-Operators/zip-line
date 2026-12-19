@@ -274,7 +274,9 @@ export class ZiplineServerlessStack extends Stack {
 
     // RUN_EXECUTOR=lambda (S3, #14): the API and worker publish due runs to the bus with the size
     // chosen for them, and the executor of that size runs them. Off by default.
-    if (config.runExecutor === "lambda") {
+    // The DynamoDB chat path hands every run to an executor, so it implies the Lambda executor.
+    const lambdaExecutor = config.runExecutor === "lambda" || config.chatStore === "dynamodb";
+    if (lambdaExecutor) {
       for (const f of [api, worker, ...Object.values(executors)]) {
         f.addEnvironment("RUN_EXECUTOR", "lambda");
         f.addEnvironment("LAMBDA_RUN_SIZES", config.runSizes.map((size) => size.name).join(","));
@@ -301,13 +303,21 @@ export class ZiplineServerlessStack extends Stack {
         f.addEnvironment("REALTIME_DRIVER", "websocket");
         f.addEnvironment("DYNAMODB_TABLE", table.tableName);
         f.addEnvironment("NODE_ENV", "production");
-        // A function environment holds one invocation at a time: a small pool, and Postgres sees
-        // (concurrent environments x this) connections.
-        f.addEnvironment("DB_POOL_MAX", String(config.dbPoolMax));
+        if (config.chatStore === "dynamodb") {
+          // No PostgreSQL: the API and executors keep everything in the table (docs/dal/d3-chat-path.md).
+          f.addEnvironment("DB_BACKEND", "dynamodb");
+          f.addEnvironment("CHAT_STORE_MODE", "dal");
+          f.addEnvironment("AUTH_STORE_MODE", "dal");
+          f.addEnvironment("SPACE_DIRECTORY_MODE", "dal");
+        } else {
+          // A function environment holds one invocation at a time: a small pool, and Postgres sees
+          // (concurrent environments x this) connections.
+          f.addEnvironment("DB_POOL_MAX", String(config.dbPoolMax));
+        }
         addBusEnvironment(f);
       }
     }
-    if (config.runExecutor === "lambda") {
+    if (lambdaExecutor) {
       for (const f of Object.values(executors)) {
         // The deadline the executor measures elapsed time against (S4); the functions' own timeout.
         f.addEnvironment("RUN_FUNCTION_TIMEOUT_MS", String(Duration.minutes(15).toMilliseconds()));

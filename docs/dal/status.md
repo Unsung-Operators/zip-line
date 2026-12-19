@@ -48,3 +48,7 @@ needs no `DATABASE_URL`; until then the serverless stack cannot run without a Po
 - `RunRecordStore` (`docs/dal/d1-run-records.md`) exists for both backends. No caller uses it yet.
 - `createDynamoThreadEvents` (`docs/dal/d2-thread-events.md`): send, append, finalize and follow for a
   chat turn. No caller selects it yet; steering is not covered.
+- The chat path (`docs/dal/d1-chat-turn.md`, `docs/dal/d3-chat-path.md`): a Prisma-free executor turn,
+  a DynamoDB-only chat API (sign-in, bots, send, read, poll events) and `ZIPLINE_CHAT_STORE=dynamodb`
+  in the CDK stack. A bot that is told "hello" can answer with no PostgreSQL. Everything else in the
+  product (tools, routines, steering, notifications, the rest of the API) is still Prisma.
