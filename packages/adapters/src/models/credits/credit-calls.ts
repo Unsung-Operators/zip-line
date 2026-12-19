@@ -10,6 +10,7 @@ import {
   recordModelCreditReceipt,
   reservationMicros,
   reserveModelCredits,
+  setModelCreditProviderRequestId,
   useUsageCreditLedger,
 } from "@rakazo/db";
 
@@ -115,10 +116,7 @@ export async function setCreditProviderRequestId(
   providerRequestId: string,
 ) {
   if (stores.ledger) return stores.ledger.setProviderRequestId(reservationId, providerRequestId);
-  await prisma.modelCreditEntry.updateMany({
-    where: { id: reservationId, providerRequestId: null },
-    data: { providerRequestId },
-  });
+  await setModelCreditProviderRequestId(prisma, reservationId, providerRequestId);
 }
 
 /** True for exactly one caller, once a call has drawn on the organization's grant. */

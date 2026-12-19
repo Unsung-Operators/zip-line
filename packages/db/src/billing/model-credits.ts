@@ -431,6 +431,18 @@ export async function recordModelCreditReceipt(
     });
 }
 
+/** Keeps the provider's id of a call, once: the first one reported stands. */
+export async function setModelCreditProviderRequestId(
+  prisma: PrismaClient,
+  id: string,
+  providerRequestId: string,
+) {
+  await prisma.modelCreditEntry.updateMany({
+    where: { id, providerRequestId: null },
+    data: { providerRequestId },
+  });
+}
+
 /** The background reconciler calls this when no new invoice arrives. */
 export async function expireModelCredits(
   prisma: PrismaClient,
