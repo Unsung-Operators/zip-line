@@ -26,8 +26,9 @@ import { ApprovalRuleStricterError, ApprovalRulesConflictError } from "./approva
  *   the steps are folded in memory per rule key, then written with the version item in one
  *   TransactWriteItems, each item conditioned on the version just read (or not existing), so
  *   two writers racing from one version cannot both land; the loser gets a conflict error. Plain
- *   `save` and `remove` do not bump the version item, but they change the same rule items, which
- *   the transaction's per-item conditions catch.
+ *   `save`, `remove` and `removeAll` bump the version item too (save and remove in the same
+ *   TransactWriteItems as the rule item, conditioned on the version just read, retried when it
+ *   moved), so an `expectedVersion` read before them is stale afterwards.
  * Reads are strongly consistent. Nothing is scanned.
  */
 const RULE = "Rule#";
@@ -38,6 +39,9 @@ type Item = Record<string, unknown>;
 
 const conditionFailed = (error: unknown) =>
   (error as { name?: string }).name === "ConditionalCheckFailedException";
+
+const canceled = (error: unknown) =>
+  conditionFailed(error) || (error as { name?: string }).name === "TransactionCanceledException";
 
 const partition = (owner: ApprovalRuleOwner) =>
   owner.kind === "account"
@@ -78,6 +82,27 @@ export function createDynamoApprovalRuleStore(handle: DynamoHandle): ApprovalRul
       start = page.LastEvaluatedKey;
     } while (start);
     return found;
+  }
+
+  /** The version item as read now, and the transaction step that moves it on from there. */
+  async function versionStep(owner: ApprovalRuleOwner) {
+    const { GetCommand } = await import("@aws-sdk/lib-dynamodb");
+    const pk = partition(owner);
+    const current = (
+      await handle.doc.send(
+        new GetCommand({ TableName: handle.table, Key: { pk, sk: VERSION }, ConsistentRead: true }),
+      )
+    ).Item;
+    const seen = Number(current?.v ?? 0);
+    return {
+      Put: {
+        TableName: handle.table,
+        Item: { pk, sk: VERSION, entity: "ApprovalRulesVersion", v: seen + 1 },
+        ...(current
+          ? { ConditionExpression: "v = :seen", ExpressionAttributeValues: { ":seen": seen } }
+          : { ConditionExpression: "attribute_not_exists(pk)" }),
+      },
+    };
   }
 
   return {
@@ -213,7 +238,7 @@ export function createDynamoApprovalRuleStore(handle: DynamoHandle): ApprovalRul
     },
 
     async save(owner, input, options) {
-      const { GetCommand, PutCommand } = await import("@aws-sdk/lib-dynamodb");
+      const { GetCommand, TransactWriteCommand } = await import("@aws-sdk/lib-dynamodb");
       const key = { pk: partition(owner), sk: sortKey(input.matchKind, input.matchValue) };
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const existing = (
@@ -243,43 +268,59 @@ export function createDynamoApprovalRuleStore(handle: DynamoHandle): ApprovalRul
         };
         try {
           await handle.doc.send(
-            new PutCommand({
-              TableName: handle.table,
-              Item: item,
-              ...(existing
-                ? {
-                    ConditionExpression: "v = :seen",
-                    ExpressionAttributeValues: { ":seen": existing.v },
-                  }
-                : { ConditionExpression: "attribute_not_exists(pk)" }),
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Put: {
+                    TableName: handle.table,
+                    Item: item,
+                    ...(existing
+                      ? {
+                          ConditionExpression: "v = :seen",
+                          ExpressionAttributeValues: { ":seen": existing.v },
+                        }
+                      : { ConditionExpression: "attribute_not_exists(pk)" }),
+                  },
+                },
+                await versionStep(owner),
+              ] as never,
             }),
           );
           return toRecord(item);
         } catch (error) {
-          if (!conditionFailed(error)) throw error;
+          if (!canceled(error)) throw error;
         }
       }
       throw new Error("Approval rule kept changing; gave up saving it.");
     },
 
     async remove(owner, id) {
-      const { DeleteCommand } = await import("@aws-sdk/lib-dynamodb");
-      const item = (await items(owner)).find((row) => row.id === id);
-      if (!item) return false;
-      try {
-        await handle.doc.send(
-          new DeleteCommand({
-            TableName: handle.table,
-            Key: { pk: item.pk, sk: item.sk },
-            ConditionExpression: "id = :id",
-            ExpressionAttributeValues: { ":id": id },
-          }),
-        );
-        return true;
-      } catch (error) {
-        if (conditionFailed(error)) return false;
-        throw error;
+      const { TransactWriteCommand } = await import("@aws-sdk/lib-dynamodb");
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        const item = (await items(owner)).find((row) => row.id === id);
+        if (!item) return false;
+        try {
+          await handle.doc.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: handle.table,
+                    Key: { pk: item.pk, sk: item.sk },
+                    ConditionExpression: "id = :id",
+                    ExpressionAttributeValues: { ":id": id },
+                  },
+                },
+                await versionStep(owner),
+              ] as never,
+            }),
+          );
+          return true;
+        } catch (error) {
+          if (!canceled(error)) throw error;
+        }
       }
+      throw new Error("Approval rule kept changing; gave up removing it.");
     },
 
     async removeAll(owner) {
@@ -296,6 +337,17 @@ export function createDynamoApprovalRuleStore(handle: DynamoHandle): ApprovalRul
           pending = (result.UnprocessedItems?.[handle.table] ?? []) as typeof pending;
         }
         if (pending.length) throw new Error("Could not remove every approval rule.");
+      }
+      if (rows.length) {
+        const { UpdateCommand } = await import("@aws-sdk/lib-dynamodb");
+        await handle.doc.send(
+          new UpdateCommand({
+            TableName: handle.table,
+            Key: { pk: partition(owner), sk: VERSION },
+            UpdateExpression: "SET v = if_not_exists(v, :zero) + :one, entity = :entity",
+            ExpressionAttributeValues: { ":zero": 0, ":one": 1, ":entity": "ApprovalRulesVersion" },
+          }),
+        );
       }
       return rows.length;
     },
