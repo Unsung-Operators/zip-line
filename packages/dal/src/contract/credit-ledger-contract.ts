@@ -891,6 +891,50 @@ export function describeCreditLedgerContract(
           await expectInvariant(f, org);
         }));
 
+      it("gives a payment first granted without a period its expiry from a later sync", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          const expiresAt = new Date(Date.now() + HOUR).toISOString();
+          await store.reconcilePurchase(org, purchase(org, 100));
+          expect((await purchaseLot(f)).expiresAt).toBeNull();
+          // Nothing new is granted, but the period is recorded and the credits now lapse.
+          expect(await store.reconcilePurchase(org, purchase(org, 100, { expiresAt }))).toEqual({
+            grantedMicros: 0,
+          });
+          const lot = await purchaseLot(f);
+          expect(lot.expiresAt?.toISOString()).toBe(expiresAt);
+          expect(lot.availableMicros).toBe(100 * CENT);
+          expect(await f.balance(org)).toBe(100 * CENT);
+          // A replay changes nothing, and the sweep finds the lot though its key never changed.
+          expect(await store.reconcilePurchase(org, purchase(org, 100, { expiresAt }))).toEqual({
+            grantedMicros: 0,
+          });
+          expect(await store.expire(org, new Date(Date.now() + HOUR / 2))).toEqual({
+            expiredMicros: 0,
+          });
+          expect(await store.expire(org, new Date(Date.now() + 2 * HOUR))).toEqual({
+            expiredMicros: 100 * CENT,
+          });
+          expect(await f.balance(org)).toBe(0);
+          expect((await purchaseLot(f)).expiredMicros).toBe(100 * CENT);
+          await expectInvariant(f, org);
+        }));
+
+      it("expires at once a payment whose later-synced period already ended", () =>
+        withFixture(async (f) => {
+          const { store, org } = f;
+          await store.reconcilePurchase(org, purchase(org, 100));
+          await store.reconcilePurchase(
+            org,
+            purchase(org, 100, { expiresAt: new Date(Date.now() - HOUR).toISOString() }),
+          );
+          const lot = await purchaseLot(f);
+          expect(lot.availableMicros).toBe(0);
+          expect(lot.expiredMicros).toBe(100 * CENT);
+          expect(await f.balance(org)).toBe(0);
+          await expectInvariant(f, org);
+        }));
+
       it("grants once under parallel reconciles", () =>
         withFixture(async (f) => {
           const { store, org } = f;

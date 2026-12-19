@@ -7,7 +7,7 @@ const SOURCE = "CreditSource";
 export const PURCHASE_READS = "CreditPurchaseRead";
 export const ATTEMPTS = 12;
 const PAD = 15;
-const NEVER = "9".repeat(PAD);
+export const NEVER = "9".repeat(PAD);
 /** Expiry writes a lot and an expiry entry per lot, plus the wallet. */
 export const EXPIRE_BATCH = 45;
 

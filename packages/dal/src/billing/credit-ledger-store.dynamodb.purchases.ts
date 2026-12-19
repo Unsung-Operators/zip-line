@@ -206,9 +206,13 @@ export function createPurchaseMethods(
         if (!lotItem) throw new Error("Credit purchase lot is missing");
         const lot = toLot(lotItem);
         const delta = amountMicros - num(entryItem.amountMicros);
-        // A purchase's service period is fixed once granted: a later expiry is not applied here,
-        // because spent value refers to the lot by its expiry-ordered key.
-        if (delta === 0 && num(entryItem.disputedMicros) === disputedMicros)
+        // A payment first granted without a service period gets one when a later sync has it, as
+        // on Postgres. Spent value refers to the lot by its key, which holds the expiry the lot
+        // was created with, so the key stays and only the `expiresAt` attribute and the due-index
+        // entry change (one conditional update of the lot). A period that was already set is
+        // never changed.
+        const lateExpiry = lot.expiresAt === null && expiresAt ? expiresAt.getTime() : null;
+        if (delta === 0 && num(entryItem.disputedMicros) === disputedMicros && lateExpiry === null)
           return { grantedMicros: 0 };
 
         const original = { ...lot };
@@ -216,6 +220,7 @@ export function createPurchaseMethods(
         const owedOf = (l: Lot) => Math.max(l.usedMicros + l.expiredMicros - l.amountMicros, 0);
         const owedBefore = owedOf(lot);
         lot.amountMicros = amountMicros;
+        if (lateExpiry !== null) lot.expiresAt = lateExpiry;
         const owedNow = owedOf(lot);
         let available = Math.max(lot.amountMicros - lot.usedMicros - lot.expiredMicros, 0);
         if (lot.expiresAt !== null && lot.expiresAt <= now) {
