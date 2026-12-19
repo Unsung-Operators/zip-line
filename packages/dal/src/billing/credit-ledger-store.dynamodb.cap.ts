@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { MODEL_CREDIT_CAP_REACHED_ERROR } from "@rakazo/core";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { systemKey } from "../dynamodb/keys.js";
@@ -23,6 +24,16 @@ import type { UserCapStatus } from "./credit-ledger-store.js";
  */
 const USER_CAPS = "CreditUserCap";
 const MAX_CAP_MICROS = 10_000_000_000;
+/**
+ * The audit journal of cap changes, the DynamoDB counterpart of the Postgres `billing_audit_events`
+ * row of kind `usage_cap_changed`: `pk = SYS#CreditCapAudit#<userId>`, `sk = E#<createdMs>#<uuid>`,
+ * written in the same transaction as the cap item, so a change never lands without its record.
+ */
+const CAP_AUDIT = "CreditCapAudit";
+const capAuditKey = (userId: string, createdMs: number) => ({
+  pk: systemKey(CAP_AUDIT, userId),
+  sk: `E#${String(createdMs).padStart(15, "0")}#${randomUUID()}`,
+});
 const userCapKey = (userId: string) => ({ pk: systemKey(USER_CAPS, userId), sk: "#" });
 
 type UserCapRead = { capped: boolean; remaining: number };
@@ -90,7 +101,7 @@ export function createUserCaps(
         (!Number.isSafeInteger(capMicros) || capMicros < 0 || capMicros > MAX_CAP_MICROS)
       )
         throw new Error("Usage cap must be between $0 and $10,000");
-      const { UpdateCommand } = await import("@aws-sdk/lib-dynamodb");
+      const { TransactWriteCommand } = await import("@aws-sdk/lib-dynamodb");
       for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
         const { item } = await read(userId);
         const committed = num(item?.committedMicros);
@@ -103,22 +114,44 @@ export function createUserCaps(
           values[":remaining"] = capMicros - committed;
         }
         try {
+          const now = Date.now();
           await handle.doc.send(
-            new UpdateCommand({
-              TableName: handle.table,
-              Key: userCapKey(userId),
-              UpdateExpression: expression,
-              // Only if no reserve or settlement moved the counter since it was read.
-              ConditionExpression: item
-                ? "committedMicros = :committed"
-                : "attribute_not_exists(pk)",
-              ExpressionAttributeNames: { "#entity": "entity" },
-              ExpressionAttributeValues: values,
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: handle.table,
+                    Key: userCapKey(userId),
+                    UpdateExpression: expression,
+                    // Only if no reserve or settlement moved the counter since it was read.
+                    ConditionExpression: item
+                      ? "committedMicros = :committed"
+                      : "attribute_not_exists(pk)",
+                    ExpressionAttributeNames: { "#entity": "entity" },
+                    ExpressionAttributeValues: values,
+                  },
+                },
+                {
+                  Put: {
+                    TableName: handle.table,
+                    Item: {
+                      ...capAuditKey(userId, now),
+                      entity: CAP_AUDIT,
+                      kind: "usage_cap_changed",
+                      userId,
+                      previousMicros: typeof item?.capMicros === "number" ? item.capMicros : null,
+                      capMicros,
+                      by: "operator",
+                      createdAt: now,
+                    },
+                  },
+                },
+              ],
             }),
           );
           return status(userId);
         } catch (error) {
-          if (!named(error, "ConditionalCheckFailedException")) throw error;
+          if (!named(error, "TransactionCanceledException")) throw error;
         }
       }
       throw new Error("The usage cap changed too often to set; try again.");
