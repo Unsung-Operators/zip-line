@@ -72,8 +72,6 @@ export type DueQuery = {
   readonly excludePausedSpaces?: boolean;
 };
 
-export type DuePage = { readonly items: RoutineRecord[]; readonly nextCursor?: string };
-
 export interface RoutineStore {
   get(spaceId: string, id: string): Promise<RoutineRecord | undefined>;
   /** Routines of the scope, oldest first (ties by id). */
@@ -90,7 +88,9 @@ export interface RoutineStore {
    * unchanged for the next page; it is absent once the scan is over. A page holds `limit` routines
    * unless the scan ended, but a full page may be followed by an empty one.
    */
-  listDue(query: DueQuery): Promise<DuePage>;
+  listDue(
+    query: DueQuery,
+  ): Promise<{ readonly items: RoutineRecord[]; readonly nextCursor?: string }>;
   /**
    * Moves a routine on from the run it was due for: sets `lastRunAt` and `nextRunAt` only while
    * `nextRunAt` still equals `expectedNextRunAt`. Two schedulers firing the same run, or a retry

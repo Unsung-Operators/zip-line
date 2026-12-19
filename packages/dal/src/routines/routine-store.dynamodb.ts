@@ -104,7 +104,7 @@ function toRecord(item: Item): RoutineRecord {
 }
 
 /** Which of these Spaces an operator has paused; the routine items do not carry that state. */
-export type PausedSpaces = (spaceIds: readonly string[]) => Promise<ReadonlySet<string>>;
+type PausedSpaces = (spaceIds: readonly string[]) => Promise<ReadonlySet<string>>;
 
 const dueKeyOf = (item: Item) => ({
   pk: item.pk,
