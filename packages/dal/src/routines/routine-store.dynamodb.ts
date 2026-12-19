@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { DynamoHandle } from "../dynamodb/client.js";
+import {
+  hasRunActivity,
+  routinePartition,
+  routineSortKey,
+  runActivityOf,
+} from "./routine-run-activity.js";
 import type {
   RoutinePatch,
   RoutineRecord,
@@ -9,12 +15,6 @@ import type {
   RoutineUpdateOptions,
 } from "./routine-store.js";
 import { routineFromNew } from "./routine-store.js";
-import {
-  hasRunActivity,
-  routinePartition,
-  routineSortKey,
-  runActivityOf,
-} from "./routine-run-activity.js";
 
 /**
  * Key design. One partition per Space, `pk = T#<space>#Routines#all`, and one item per routine,

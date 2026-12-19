@@ -38,7 +38,11 @@ describeRoutineContract(
         await runLeases.create(run);
         if (status === "queued") return;
         const holder = { workerId: "worker", fence: 0 };
-        const claimed = await runLeases.claim(run, { workerId: "worker", now: new Date(), leaseMs: 60_000 });
+        const claimed = await runLeases.claim(run, {
+          workerId: "worker",
+          now: new Date(),
+          leaseMs: 60_000,
+        });
         holder.fence = claimed?.fence ?? 0;
         await runLeases.start(run, holder);
         if (status === "completed" || status === "failed") {

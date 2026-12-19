@@ -28,10 +28,11 @@ export const routineItemKey = (spaceId: string, routineId: string) => ({
 
 /** The counters of a stored routine item, to carry over when the item is rewritten. */
 export function runActivityOf(item: Record<string, unknown>): Record<string, unknown> {
-  return {
-    ...(typeof item[BUSY_RUNS] === "number" ? { [BUSY_RUNS]: item[BUSY_RUNS] } : {}),
-    ...(typeof item[RUN_TOUCHED_AT] === "number" ? { [RUN_TOUCHED_AT]: item[RUN_TOUCHED_AT] } : {}),
-  };
+  const carried: Record<string, unknown> = {};
+  for (const name of [BUSY_RUNS, RUN_TOUCHED_AT]) {
+    if (typeof item[name] === "number") carried[name] = item[name];
+  }
+  return carried;
 }
 
 /** The `UpdateItem` fields that move the counters of a routine that still exists. */
