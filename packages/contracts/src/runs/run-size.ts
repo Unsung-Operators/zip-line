@@ -50,3 +50,10 @@ export function resolveRunSize(
     deploymentDefault
   );
 }
+
+/** Whether tier `a` has more memory than tier `b`. False when either is not a tier. */
+export function isLargerRunSize(a: string, b: string): boolean {
+  const left = RUN_SIZE_TIERS.indexOf(a);
+  const right = RUN_SIZE_TIERS.indexOf(b);
+  return left >= 0 && right >= 0 && left > right;
+}

@@ -23,6 +23,7 @@ import {
   GROUP_UNADDRESSED_REPLY_GUIDANCE,
   runReplyGuidance,
 } from "../assembly/run-replies.prompt.js";
+import type { RunYield } from "../lambda/run-continuation.js";
 import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
 import { completeRun } from "../lifecycle/run-complete.js";
 import { failRun, handoffEndedTurn, requeueRunAfterDatabaseOutage } from "../lifecycle/run-fail.js";
@@ -72,7 +73,8 @@ export async function runModelTurn(
         }),
       )
       .catch((error: unknown) => getLogger().warn("run.prompt_version_failed", { error }));
-    const runtimeEvents = deps.runtime.run(modelTurnRequest(services, hold, turn), {
+    const continuation = await deps.continuations?.yieldFor(runId);
+    const runtimeEvents = deps.runtime.run(modelTurnRequest(services, hold, turn, continuation), {
       ...context,
       signal: AbortSignal.any([context.signal, ctx.runtimeAbortController.signal]),
     });
@@ -105,6 +107,7 @@ function modelTurnRequest(
   services: RunExecutorServices,
   hold: RunHold,
   turn: AssembledTurn,
+  continuation?: RunYield,
 ): AgentRunRequest {
   const { contextStrategy, resolveConnectedModel } = services;
   const { deps, run, runId, workerId, fence, secrets: runSecrets } = hold;
@@ -350,7 +353,11 @@ function modelTurnRequest(
     },
     resumeFromCheckpoint: takeoverResume?.checkpoint,
     turnCheckpoint,
-    yieldSignal: deps.stoppingSignal,
+    yieldSignal:
+      continuation && deps.stoppingSignal
+        ? AbortSignal.any([deps.stoppingSignal, continuation.signal])
+        : (continuation?.signal ?? deps.stoppingSignal),
+    holdTool: continuation?.holdTool,
     onCheckpoint: async (capture, executionId) => {
       effects.pendingTurnCheckpoints.set(executionId, capture);
     },

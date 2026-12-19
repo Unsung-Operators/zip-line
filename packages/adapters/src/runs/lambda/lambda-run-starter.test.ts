@@ -1,6 +1,6 @@
 import { flush } from "@rakazo/core/test-async";
 import { describe, expect, it } from "vitest";
-import { createRunStarter } from "./lambda-run-starter.js";
+import { createRunStarter, settleRunDispatches } from "./lambda-run-starter.js";
 
 function setup(env: Record<string, string>) {
   const published: { topic: string; payload: unknown; attributes?: Record<string, string> }[] = [];
@@ -42,6 +42,14 @@ describe("createRunStarter", () => {
       attributes: { kind: "run.continue", size: "2gb" },
     });
     expect(updates).toEqual([{ where: { id: "run1" }, data: { runSize: "2gb" } }]);
+  });
+
+  it("waits for a continuation's publish before a function ends", async () => {
+    const { starter, published } = setup({ RUN_EXECUTOR: "lambda" });
+    starter.start("run1");
+    expect(published).toEqual([]);
+    await settleRunDispatches(starter);
+    expect(published).toHaveLength(1);
   });
 
   it("leaves a run due later to the scheduler", async () => {

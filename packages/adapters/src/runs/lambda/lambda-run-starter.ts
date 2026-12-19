@@ -28,6 +28,9 @@ const RUN_TOPIC = "bus";
  * row is durable and recovery starts a run whose message was lost.
  */
 class LambdaRunStarter extends RunStarter {
+  /** Publishes still in flight: a function must not end before they finish. */
+  private readonly pending = new Set<Promise<void>>();
+
   constructor(
     realtime: ConstructorParameters<typeof RunStarter>[0],
     options: ConstructorParameters<typeof RunStarter>[1],
@@ -42,11 +45,21 @@ class LambdaRunStarter extends RunStarter {
 
   override start(runId: string, at?: Date): void {
     if (at && at.getTime() > Date.now()) return;
-    void this.dispatch(runId);
+    this.track(this.dispatch(runId));
   }
 
   override take(runId: string): void {
-    void this.dispatch(runId);
+    this.track(this.dispatch(runId));
+  }
+
+  /** Resolves once every publish started so far has finished (they never reject). */
+  async settled(): Promise<void> {
+    while (this.pending.size > 0) await Promise.all([...this.pending]);
+  }
+
+  private track(dispatch: Promise<void>): void {
+    this.pending.add(dispatch);
+    void dispatch.finally(() => this.pending.delete(dispatch));
   }
 
   private async dispatch(runId: string): Promise<void> {
@@ -82,4 +95,12 @@ export function createRunStarter(
 ): RunStarter {
   if (!lambdaExecutorEnabled(lambda.env)) return new RunStarter(realtime, options);
   return new LambdaRunStarter(realtime, options, { ...lambda, bus: lambda.bus() });
+}
+
+/**
+ * Waits for the publishes a Lambda starter began, such as the continuation a run handed back
+ * before its function ended. A no-op for the in-process starter.
+ */
+export async function settleRunDispatches(starter: RunStarter): Promise<void> {
+  if (starter instanceof LambdaRunStarter) await starter.settled();
 }

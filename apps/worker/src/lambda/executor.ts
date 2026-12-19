@@ -20,16 +20,21 @@ let booted: Promise<unknown> | undefined;
  * queue and runs the turn with the worker's own job handlers, so a run behaves as it does on a
  * worker. A message that fails is reported back and redelivered by the queue.
  */
-export async function handler(event: QueueEvent): Promise<{
+export async function handler(
+  event: QueueEvent,
+  context?: { getRemainingTimeInMillis?: () => number },
+): Promise<{
   batchItemFailures: { itemIdentifier: string }[];
 }> {
   // The worker's startup builds the handlers and hands them over instead of starting its job host.
   booted ??= import("../index.js");
   await booted;
-  const { handlers } = await executorRuntime();
+  const { handlers, settled, beginInvocation } = await executorRuntime();
   const batchItemFailures: { itemIdentifier: string }[] = [];
   for (const record of event.Records) {
     try {
+      // A turn checkpoints and continues in a new invocation before this one runs out (S4, #15).
+      if (context?.getRemainingTimeInMillis) beginInvocation(context.getRemainingTimeInMillis());
       const runId = runIdOf(record.body);
       await runCorrelatedJob({
         name: "run.continue",
@@ -44,5 +49,7 @@ export async function handler(event: QueueEvent): Promise<{
       batchItemFailures.push({ itemIdentifier: record.messageId });
     }
   }
+  // A run that handed itself back has published its continuation; the function must not end first.
+  await settled();
   return { batchItemFailures };
 }

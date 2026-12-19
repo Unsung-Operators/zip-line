@@ -859,3 +859,64 @@ function storeWrappedArguments(
   }
   return JSON.stringify(saved);
 }
+
+describe("run continuation across Lambda invocations (S4)", () => {
+  it("a forced low timeout gives several continuations and the uninterrupted result", async () => {
+    script(["a", "b", "c", undefined]);
+    const seen: unknown[] = [];
+    let turnCheckpoint: string | undefined;
+    let finished: AgentRuntimeEvent | undefined;
+    let continuations = 0;
+    for (let guard = 0; guard < 10 && !finished; guard++) {
+      // The deadline has already passed at the start of every invocation.
+      const stopped = new AbortController();
+      stopped.abort();
+      const input = { ...request(stopped), runId: "continued-run", turnCheckpoint };
+      const events = await run(input);
+      seen.push(...calledPaths(input));
+      const yielded = events.find((event) => event.type === "yielded");
+      if (yielded?.type === "yielded") {
+        continuations++;
+        turnCheckpoint = yielded.checkpoint;
+      } else {
+        finished = events.at(-1);
+      }
+    }
+    // One step per invocation, none repeated, and the same end as one long invocation.
+    expect(continuations).toBe(3);
+    expect(seen).toEqual(["a", "b", "c"]);
+    expect(fake.stream).toHaveBeenCalledTimes(4);
+    expect(finished).toEqual({ type: "done", text: "Done." });
+  });
+
+  it("holds a tool for a larger machine, and the model repeats it after the hand-back", async () => {
+    script(["a", "b", "b2", undefined]);
+    const moving = new AbortController();
+    let held = false;
+    const first = request(moving);
+    first.holdTool = (name) => {
+      if (name !== "list_files" || held || calledPaths(first).length === 0) return undefined;
+      held = true;
+      moving.abort();
+      return "Not run: moving to a larger machine.";
+    };
+    const events = await run(first);
+    const yielded = events.find((event) => event.type === "yielded");
+    expect(yielded).toBeDefined();
+    // The first call ran; the second was held and never reached the tool.
+    expect(calledPaths(first)).toEqual(["a"]);
+    expect(fake.stream).toHaveBeenCalledTimes(2);
+
+    const second = {
+      ...request(new AbortController()),
+      runId: first.runId,
+      turnCheckpoint: yielded?.type === "yielded" ? yielded.checkpoint : undefined,
+    };
+    const resumed = await run(second);
+    // The model saw the hold text as the result, called again, and now the tool runs.
+    const context = fake.stream.mock.calls[2]![1] as Context;
+    expect(JSON.stringify(context.messages.at(-1))).toContain("moving to a larger machine");
+    expect(calledPaths(second)).toEqual(["b2"]);
+    expect(resumed.at(-1)).toEqual({ type: "done", text: "Done." });
+  });
+});

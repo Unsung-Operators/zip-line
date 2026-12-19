@@ -509,6 +509,8 @@ async function handBackBetweenSteps(ctx: RunContext, checkpoint: string): Promis
       // this step.
       await saveTurnCheckpoint(ctx, checkpoint, snapshotReply(ctx.state.reply));
       await ctx.computer.checkpoint.flush();
+      // A run held for a work tool takes its larger tier first, so the queued run goes there.
+      await deps.continuations?.handingBack(runId);
       ctx.state.lease.handedBack = await requeueInterruptedRun(deps, runId, workerId, fence);
       return true;
     })(),

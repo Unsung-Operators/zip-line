@@ -263,6 +263,12 @@ export interface AgentRunRequest {
    * call; one that does not keeps going until the turn ends or `signal` aborts.
    */
   yieldSignal?: AbortSignal;
+  /**
+   * Called before each tool runs. Text means the call is not run and the model gets it as the
+   * result; a runtime that supports it uses it with `yieldSignal` to move a run to a larger
+   * machine before its first work tool, so the turn resumes there and the model repeats the call.
+   */
+  holdTool?: (toolName: string) => string | undefined;
   /** Human answer or takeover outcome for the pending interaction. Never secret input. */
   resumeToolResult?: {
     content: Array<{ type: "text"; text: string }>;
