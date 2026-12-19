@@ -212,5 +212,24 @@ export function describeApprovalRuleContract(
           store.applyRuleChanges(spaceId, space, [], { expectedVersion: base.version }),
         ).rejects.toBeInstanceOf(ApprovalRulesConflictError);
       }));
+
+    it("plain save, remove and removeAll make an earlier version stale", () =>
+      withRules(async ({ store, space }) => {
+        const spaceId = space.kind === "space" ? space.spaceId : "";
+        const stale = async (version: string) =>
+          expect(
+            store.applyRuleChanges(spaceId, space, [], { expectedVersion: version }),
+          ).rejects.toBeInstanceOf(ApprovalRulesConflictError);
+        let { version } = await store.applyRuleChanges(spaceId, space, []);
+        const saved = await store.save(space, rule("always_allow", "tool", "web_fetch"));
+        await stale(version);
+        version = await store.version(space);
+        expect(await store.remove(space, saved.id)).toBe(true);
+        await stale(version);
+        await store.save(space, rule("never", "tool", "web_fetch"));
+        version = await store.version(space);
+        expect(await store.removeAll(space)).toBe(1);
+        await stale(version);
+      }));
   });
 }
