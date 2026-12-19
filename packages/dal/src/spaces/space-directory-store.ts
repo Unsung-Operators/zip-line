@@ -1,7 +1,7 @@
 import { defineStore } from "../types.js";
 
 /** The Space a request acts in, and whether an operator has paused it. */
-export type OpenedSpace = { readonly spaceId: string; readonly paused: boolean };
+type OpenedSpace = { readonly spaceId: string; readonly paused: boolean };
 
 /** What the picker knows about a Space a user belongs to. */
 export type SpaceCandidate = {
