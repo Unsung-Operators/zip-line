@@ -47,6 +47,7 @@ describeSpaceMembershipContract(
         get: (ref) => inTenant(() => store.get(ref)),
         isShared: (spaceId) => inTenant(() => store.isShared(spaceId)),
         list: (spaceId) => inTenant(() => store.list(spaceId)),
+        spacesOf: (userId) => inTenant(() => store.spacesOf(userId)),
       },
       space: { spaceId: first.spaceId, ownerId: first.userId, ownerRole: owner.role },
       other: { spaceId: second.spaceId, ownerId: second.userId },

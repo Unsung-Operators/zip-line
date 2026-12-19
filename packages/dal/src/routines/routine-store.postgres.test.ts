@@ -29,6 +29,32 @@ describeRoutineContract(
     const b = await provision();
     return {
       store: createPostgresRoutineStore(prisma),
+      startRun: async ({ spaceId, routineId, status }) => {
+        await runAsSystem("test fixture", async () => {
+          const task = await prisma.task.create({
+            data: {
+              spaceId: a.spaceId,
+              botId: a.botId,
+              threadId: a.threadId,
+              userId: a.userId,
+              prompt: "p",
+              status: "queued",
+            },
+          });
+          await prisma.run.create({
+            data: {
+              spaceId,
+              botId: a.botId,
+              threadId: a.threadId,
+              taskId: task.id,
+              userId: a.userId,
+              status,
+              trigger: "created",
+              routineId,
+            },
+          });
+        });
+      },
       pauseSpace: async (space: string) => {
         await runAsSystem("test fixture", () =>
           prisma.space.update({ where: { id: space }, data: { pausedAt: new Date() } }),

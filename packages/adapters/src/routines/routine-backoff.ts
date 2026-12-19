@@ -151,20 +151,30 @@ export async function releaseRoutineBackoffs(
   userId: string,
   now = new Date(),
 ): Promise<void> {
-  const held = await deps.prisma.routine.findMany({
-    where: { userId, accountFailures: { gt: 0 } },
-    select: { id: true },
-  });
-  for (const { id } of held) {
-    await updateSchedule(deps, { routineId: id, userId }, "routine.backoff_release", (routine) => {
-      if (routine.accountFailures === 0) return null;
-      if (!routine.active || !routine.nextRunAt) return { accountFailures: 0 };
-      const nextRunAt =
-        routine.watch == null ? nextCronDateAcross(routine.crons, now, routine.timezone) : now;
-      return nextRunAt && nextRunAt < routine.nextRunAt
-        ? { accountFailures: 0, nextRunAt }
-        : { accountFailures: 0 };
-    });
+  const store = routineEditStore();
+  const held = store
+    ? (await store.listBackedOff(userId)).map(({ id, spaceId }) => ({ id, spaceId }))
+    : (
+        await deps.prisma.routine.findMany({
+          where: { userId, accountFailures: { gt: 0 } },
+          select: { id: true },
+        })
+      ).map(({ id }) => ({ id, spaceId: undefined }));
+  for (const { id, spaceId } of held) {
+    await updateSchedule(
+      deps,
+      { routineId: id, userId, ...(spaceId ? { spaceId } : {}) },
+      "routine.backoff_release",
+      (routine) => {
+        if (routine.accountFailures === 0) return null;
+        if (!routine.active || !routine.nextRunAt) return { accountFailures: 0 };
+        const nextRunAt =
+          routine.watch == null ? nextCronDateAcross(routine.crons, now, routine.timezone) : now;
+        return nextRunAt && nextRunAt < routine.nextRunAt
+          ? { accountFailures: 0, nextRunAt }
+          : { accountFailures: 0 };
+      },
+    );
   }
 }
 

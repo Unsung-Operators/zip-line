@@ -9,7 +9,7 @@ import {
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import { postRoutineNotice, routineNoticeTarget } from "./routine-notice.js";
-import { routineById } from "./routine-stores.js";
+import { routineById, routineEditStore } from "./routine-stores.js";
 
 type RoutineTiming = { crons: string[]; watch: unknown };
 
@@ -132,26 +132,44 @@ async function deleteIfSpent(
     !routine.emailSenders;
   const ended = routineEnded(routine);
   if (!oneShot && !ended) return false;
-  const deleted = await deps.prisma.routine.deleteMany({
-    where: {
-      id: input.routineId,
-      userId: input.userId,
-      active: routine.active,
-      nextRunAt: null,
-      crons: { equals: routine.crons },
-      endsAt: routine.endsAt,
-      ...(oneShot
-        ? {
-            lastRunAt: { not: null },
-            webhookEnabled: false,
-            githubEnabled: false,
-            messageProvider: null,
-            emailSenders: null,
-          }
-        : {}),
-      runs: { none: { status: { in: [...ACTIVE_RUN_STATUSES] } } },
-    },
-  });
+  const store = routineEditStore();
+  const deleted = store
+    ? // The fence on `updatedAt` stands in for every field the Prisma where below pins: any write
+      // to the routine bumps it.
+      {
+        count: (await store.removeIf(input.spaceId, input.routineId, {
+          expect: {
+            updatedAt: routine.updatedAt,
+            userId: input.userId,
+            active: routine.active,
+            nextRunAt: null,
+            endsAt: routine.endsAt,
+          },
+          noRunActivity: { statuses: [...ACTIVE_RUN_STATUSES] },
+        }))
+          ? 1
+          : 0,
+      }
+    : await deps.prisma.routine.deleteMany({
+        where: {
+          id: input.routineId,
+          userId: input.userId,
+          active: routine.active,
+          nextRunAt: null,
+          crons: { equals: routine.crons },
+          endsAt: routine.endsAt,
+          ...(oneShot
+            ? {
+                lastRunAt: { not: null },
+                webhookEnabled: false,
+                githubEnabled: false,
+                messageProvider: null,
+                emailSenders: null,
+              }
+            : {}),
+          runs: { none: { status: { in: [...ACTIVE_RUN_STATUSES] } } },
+        },
+      });
   if (!deleted.count) return false;
   if (ended) await announceEnded(deps, { ...routine, spaceId: input.spaceId });
   else {
@@ -175,17 +193,42 @@ export async function endRoutinePastItsEnd(
     nextRunAt: scheduledAt,
     endsAt: routine.endsAt,
   };
-  const deleted = await deps.prisma.routine.deleteMany({
-    where: { ...due, runs: { none: { status: { in: [...ACTIVE_RUN_STATUSES] } } } },
-  });
+  const store = routineEditStore();
+  const deleted = store
+    ? {
+        count: (await store.removeIf(routine.spaceId, routine.id, {
+          expect: { userId: due.userId, active: true, nextRunAt: scheduledAt, endsAt: due.endsAt },
+          noRunActivity: { statuses: [...ACTIVE_RUN_STATUSES] },
+        }))
+          ? 1
+          : 0,
+      }
+    : await deps.prisma.routine.deleteMany({
+        where: { ...due, runs: { none: { status: { in: [...ACTIVE_RUN_STATUSES] } } } },
+      });
   if (deleted.count) {
     await announceEnded(deps, routine);
     return true;
   }
-  const stopped = await deps.prisma.routine.updateMany({
-    where: due,
-    data: { nextRunAt: null },
-  });
+  const stopped = store
+    ? {
+        count: (await store.update(
+          routine.spaceId,
+          routine.id,
+          { nextRunAt: null },
+          {
+            expect: {
+              userId: due.userId,
+              active: true,
+              nextRunAt: scheduledAt,
+              endsAt: due.endsAt,
+            },
+          },
+        ))
+          ? 1
+          : 0,
+      }
+    : await deps.prisma.routine.updateMany({ where: due, data: { nextRunAt: null } });
   if (stopped.count) {
     await bestEffort(
       "publish an ended routine",
@@ -239,23 +282,32 @@ export async function deleteStrandedEndedRoutines(
   deps: SpentRoutineDeps,
   now = new Date(),
 ): Promise<void> {
-  const stranded = await deps.prisma.routine.findMany({
-    where: {
-      active: true,
-      nextRunAt: null,
-      endsAt: { not: null },
-      runs: {
-        none: {
-          OR: [
-            { status: { in: [...ACTIVE_RUN_STATUSES] } },
-            { updatedAt: { gt: new Date(now.getTime() - STRANDED_AFTER_MS) } },
-          ],
+  const store = routineEditStore();
+  const stranded = store
+    ? await store.listEnded({
+        limit: 50,
+        quiet: {
+          statuses: [...ACTIVE_RUN_STATUSES],
+          updatedAfter: new Date(now.getTime() - STRANDED_AFTER_MS),
         },
-      },
-    },
-    select: { id: true, spaceId: true, userId: true },
-    take: 50,
-  });
+      })
+    : await deps.prisma.routine.findMany({
+        where: {
+          active: true,
+          nextRunAt: null,
+          endsAt: { not: null },
+          runs: {
+            none: {
+              OR: [
+                { status: { in: [...ACTIVE_RUN_STATUSES] } },
+                { updatedAt: { gt: new Date(now.getTime() - STRANDED_AFTER_MS) } },
+              ],
+            },
+          },
+        },
+        select: { id: true, spaceId: true, userId: true },
+        take: 50,
+      });
   for (const routine of stranded) {
     await deleteEndedRoutine(deps, { ...routine, routineId: routine.id });
   }
