@@ -47,6 +47,7 @@ const PROTECTED_BROWSER_HOST =
 const NOT_PASSED: Record<string, string> = {
   VITEST: "set by the test runner",
   AWS_LAMBDA_FUNCTION_NAME: "set by the Lambda runtime in the run executor function",
+  ZIPLINE_ENV_SECRET_ARN: "set by the serverless stack on its Lambda functions; Compose passes the values itself",
   OWNER_EMAIL: "bootstrap-owner CLI input, passed on its own command line",
   OWNER_PASSWORD: "bootstrap-owner CLI input, passed on its own command line",
   DEMO_ACCOUNT_EMAIL: "publishes a shared login; only throwaway pull request previews set it",
