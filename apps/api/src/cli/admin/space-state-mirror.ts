@@ -1,3 +1,4 @@
+import type { SpaceStateStore } from "@rakazo/dal";
 import {
   createDalFromEnv,
   dalRoutinesApprovalsEnabled,
@@ -17,8 +18,12 @@ export async function mirrorSpacePaused(
   spaceId: string,
   paused: boolean,
   env: NodeJS.ProcessEnv = process.env,
+  open: (prisma: PrismaClient, env: NodeJS.ProcessEnv) => Promise<SpaceStateStore> = defaultOpen,
 ): Promise<void> {
   if (!dalRoutinesApprovalsEnabled(env) || resolveDbBackend(env) !== "dynamodb") return;
-  const dal = await createDalFromEnv({ db: prisma, env });
-  await dal.store(SPACE_STATE_STORE).setPaused(spaceId, paused);
+  await (await open(prisma, env)).setPaused(spaceId, paused);
+}
+
+async function defaultOpen(prisma: PrismaClient, env: NodeJS.ProcessEnv) {
+  return (await createDalFromEnv({ db: prisma, env })).store(SPACE_STATE_STORE);
 }

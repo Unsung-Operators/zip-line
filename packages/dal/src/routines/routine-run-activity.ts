@@ -13,15 +13,15 @@ import { childSortKey, tenantKey } from "../dynamodb/keys.js";
  * Both are bumped with the item's version `v`, so a routine write that read the item earlier
  * fails its version condition and re-reads instead of overwriting a counter.
  */
-export const BUSY_RUNS = "busyRuns";
-export const RUN_TOUCHED_AT = "runTouchedAt";
+const BUSY_RUNS = "busyRuns";
+const RUN_TOUCHED_AT = "runTouchedAt";
 
 /** The run statuses the lease protocol holds a routine busy for. */
-export const BUSY_RUN_STATUSES: readonly string[] = ["queued", "leased", "running"];
+const BUSY_RUN_STATUSES: readonly string[] = ["queued", "leased", "running"];
 
 export const routinePartition = (spaceId: string) => tenantKey(spaceId, "Routines", "all");
 export const routineSortKey = (routineId: string) => childSortKey("Routine", routineId);
-export const routineItemKey = (spaceId: string, routineId: string) => ({
+const routineItemKey = (spaceId: string, routineId: string) => ({
   pk: routinePartition(spaceId),
   sk: routineSortKey(routineId),
 });
