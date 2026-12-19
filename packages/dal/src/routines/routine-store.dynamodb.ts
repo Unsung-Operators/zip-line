@@ -4,9 +4,11 @@ import { childSortKey, tenantKey } from "../dynamodb/keys.js";
 import type {
   RoutinePatch,
   RoutineRecord,
+  RoutineRemoveOptions,
   RoutineScope,
   RoutineStore,
   RoutineUpdateOptions,
+  RunActivityGuard,
 } from "./routine-store.js";
 import { routineFromNew } from "./routine-store.js";
 
@@ -24,6 +26,12 @@ import { routineFromNew } from "./routine-store.js";
  *   partition, which is fine for the poller and the reconciler (a short, bounded read, no writes
  *   hit it concurrently beyond the routine rate); EventBridge Scheduler is the path at scale and
  *   does not read it;
+ * - what ended without a next run, for the stranded-routine sweep: the same index, `gsi1pk =
+ *   RoutineEnded`, `gsi1sk = <endsAt, 15 digits>#<spaceId>#<id>`, present only while the routine is
+ *   active, has an `endsAt` and no `nextRunAt` (so it never competes with the due entry for the
+ *   item's one index slot);
+ * - a user's routines across Spaces (backoff release): one Query per Space of the user, from the
+ *   `spacesOf` loader, filtered on the user and `accountFailures`;
  * - advance: conditional UpdateItem on `nextRunAt = :expected` and the version, which makes two
  *   schedulers firing one run (or a retry) advance it once.
  * Reads are strongly consistent except the index (eventually consistent, as every GSI): a routine
@@ -42,12 +50,23 @@ const conditionFailed = (error: unknown) =>
 const partition = (spaceId: string) => tenantKey(spaceId, "Routines", "all");
 const sortKey = (id: string) => childSortKey(ROUTINE, id);
 
-function dueKey(record: Pick<RoutineRecord, "active" | "nextRunAt" | "spaceId" | "id">) {
-  if (!record.active || !record.nextRunAt) return {};
-  return {
-    gsi1pk: "RoutineDue",
-    gsi1sk: `${String(record.nextRunAt.getTime()).padStart(TIME_WIDTH, "0")}#${record.spaceId}#${record.id}`,
-  };
+const timeKey = (at: Date) => String(at.getTime()).padStart(TIME_WIDTH, "0");
+
+function dueKey(record: Pick<RoutineRecord, "active" | "nextRunAt" | "endsAt" | "spaceId" | "id">) {
+  if (!record.active) return {};
+  if (record.nextRunAt) {
+    return {
+      gsi1pk: "RoutineDue",
+      gsi1sk: `${timeKey(record.nextRunAt)}#${record.spaceId}#${record.id}`,
+    };
+  }
+  if (record.endsAt) {
+    return {
+      gsi1pk: "RoutineEnded",
+      gsi1sk: `${timeKey(record.endsAt)}#${record.spaceId}#${record.id}`,
+    };
+  }
+  return {};
 }
 
 /** The item for a record: dates as epoch ms, undefined dropped by the client. */
@@ -112,6 +131,12 @@ function toRecord(item: Item): RoutineRecord {
 /** Which of these Spaces an operator has paused; the routine items do not carry that state. */
 type PausedSpaces = (spaceIds: readonly string[]) => Promise<ReadonlySet<string>>;
 
+type RunActivity = (
+  spaceId: string,
+  routineId: string,
+  guard: RunActivityGuard,
+) => Promise<boolean>;
+
 const dueKeyOf = (item: Item) => ({
   pk: item.pk,
   sk: item.sk,
@@ -147,8 +172,16 @@ function holds(record: RoutineRecord, expect: RoutineUpdateOptions["expect"]): b
 
 export function createDynamoRoutineStore(
   handle: DynamoHandle,
-  options: { readonly pausedSpaces?: PausedSpaces } = {},
+  options: {
+    readonly pausedSpaces?: PausedSpaces;
+    /** Whether the routine has a run matching the guard; runs live outside this store. */
+    readonly runActivity?: RunActivity;
+    /** The ids of the Spaces a user belongs to, for scans across one user's Spaces. */
+    readonly spacesOf?: (userId: string) => Promise<readonly string[]>;
+  } = {},
 ): RoutineStore {
+  const { runActivity } = options;
+
   async function read(spaceId: string, id: string): Promise<Item | undefined> {
     const { GetCommand } = await import("@aws-sdk/lib-dynamodb");
     const result = await handle.doc.send(
@@ -180,7 +213,7 @@ export function createDynamoRoutineStore(
     }
   }
 
-  return {
+  const store: RoutineStore = {
     async get(spaceId, id) {
       const item = await read(spaceId, id);
       return item ? toRecord(item) : undefined;
@@ -271,6 +304,90 @@ export function createDynamoRoutineStore(
       }
     },
 
+    async removeIf(spaceId, id, options: RoutineRemoveOptions) {
+      const { DeleteCommand } = await import("@aws-sdk/lib-dynamodb");
+      const guard = options.noRunActivity;
+      if (guard && !runActivity) {
+        throw new Error(
+          "Deleting a routine only while it has no busy run needs a run-activity loader.",
+        );
+      }
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        const existing = await read(spaceId, id);
+        if (!existing) return undefined;
+        const current = toRecord(existing);
+        if (!holds(current, options.expect)) return undefined;
+        // Runs are another entity: this check and the delete are not one atomic step here, so a
+        // run that starts between them is not seen. The version condition still stops any write
+        // to the routine itself in between.
+        if (guard && runActivity && (await runActivity(spaceId, id, guard))) return undefined;
+        try {
+          await handle.doc.send(
+            new DeleteCommand({
+              TableName: handle.table,
+              Key: { pk: partition(spaceId), sk: sortKey(id) },
+              ConditionExpression: "v = :seen",
+              ExpressionAttributeValues: { ":seen": Number(existing.v) },
+            }),
+          );
+          return current;
+        } catch (error) {
+          if (!conditionFailed(error)) throw error;
+        }
+      }
+      throw new Error(`Routine ${id} kept changing; gave up deleting it.`);
+    },
+
+    async listEnded(query) {
+      if (query.limit <= 0) return [];
+      if (query.quiet && !runActivity) {
+        throw new Error("Listing ended routines with no busy run needs a run-activity loader.");
+      }
+      const { QueryCommand } = await import("@aws-sdk/lib-dynamodb");
+      const found: RoutineRecord[] = [];
+      let start: Record<string, unknown> | undefined;
+      do {
+        const page = await handle.doc.send(
+          new QueryCommand({
+            TableName: handle.table,
+            IndexName: "gsi1",
+            KeyConditionExpression: "gsi1pk = :pk",
+            ExpressionAttributeValues: { ":pk": "RoutineEnded" },
+            Limit: query.limit - found.length,
+            ...(start ? { ExclusiveStartKey: start } : {}),
+          }),
+        );
+        for (const item of (page.Items ?? []) as Item[]) {
+          const record = toRecord(item);
+          if (
+            query.quiet &&
+            runActivity &&
+            (await runActivity(record.spaceId, record.id, query.quiet))
+          ) {
+            continue;
+          }
+          found.push(record);
+        }
+        start = page.LastEvaluatedKey;
+      } while (start && found.length < query.limit);
+      return found;
+    },
+
+    async listBackedOff(userId) {
+      if (!options.spacesOf) {
+        throw new Error(
+          "Listing a user's backed-off routines needs a loader of the user's Spaces.",
+        );
+      }
+      const found: RoutineRecord[] = [];
+      for (const spaceId of await options.spacesOf(userId)) {
+        for (const record of await store.list({ spaceId })) {
+          if (record.userId === userId && record.accountFailures > 0) found.push(record);
+        }
+      }
+      return found;
+    },
+
     async listDue(query) {
       if (query.limit <= 0) return { items: [] };
       if (query.excludePausedSpaces && !options.pausedSpaces) {
@@ -333,4 +450,5 @@ export function createDynamoRoutineStore(
       throw new Error(`Routine ${id} kept changing; gave up advancing it.`);
     },
   };
+  return store;
 }

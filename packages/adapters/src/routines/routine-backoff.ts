@@ -1,9 +1,15 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import { ModelAccountError, routineWakeupJob } from "@rakazo/adapter-kit";
 import type { RunErrorKind } from "@rakazo/contracts";
-import { nextCronDateAcross, nextRoutineRunDateAcross, normalizeRunError } from "@rakazo/core";
+import {
+  nextCronDateAcross,
+  nextRoutineRunDateAcross,
+  normalizeRunError,
+  retry,
+} from "@rakazo/core";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import { routineEditStore } from "./routine-stores.js";
 
 /** The first account-error failure holds the routine this long; each further one doubles it. */
 const ROUTINE_ACCOUNT_BACKOFF_BASE_MS = 5 * 60_000;
@@ -20,7 +26,7 @@ interface RoutineBackoffDeps {
  * routine's owner, such as a member's test, used their accounts, so it says nothing about the
  * owner's: it neither backs the schedule off nor clears it.
  */
-export type RoutineRunRef = { routineId: string; userId: string };
+export type RoutineRunRef = { routineId: string; userId: string; spaceId?: string };
 
 type RoutineSchedule = {
   active: boolean;
@@ -105,18 +111,22 @@ export async function clearRoutineBackoff(
   now = new Date(),
 ): Promise<void> {
   // Most completions have nothing to clear; skip the locked write for them.
-  const held = await deps.prisma.routine
-    .count({
-      where: {
-        id: run.routineId,
-        accountFailures: { gt: 0 },
-        userId: run.userId,
-      },
-    })
-    .catch((error: unknown) => {
-      getLogger().error("routine.backoff_clear", error);
-      return 0;
-    });
+  const store = routineEditStore();
+  const held = await (store && run.spaceId
+    ? store
+        .get(run.spaceId, run.routineId)
+        .then((routine) => (routine?.userId === run.userId && routine.accountFailures > 0 ? 1 : 0))
+    : deps.prisma.routine.count({
+        where: {
+          id: run.routineId,
+          accountFailures: { gt: 0 },
+          userId: run.userId,
+        },
+      })
+  ).catch((error: unknown) => {
+    getLogger().error("routine.backoff_clear", error);
+    return 0;
+  });
   if (held === 0) return;
   await updateSchedule(deps, run, "routine.backoff_clear", (routine) => {
     if (routine.accountFailures === 0) return null;
@@ -141,56 +151,114 @@ export async function releaseRoutineBackoffs(
   userId: string,
   now = new Date(),
 ): Promise<void> {
-  const held = await deps.prisma.routine.findMany({
-    where: { userId, accountFailures: { gt: 0 } },
-    select: { id: true },
-  });
-  for (const { id } of held) {
-    await updateSchedule(deps, { routineId: id, userId }, "routine.backoff_release", (routine) => {
-      if (routine.accountFailures === 0) return null;
-      if (!routine.active || !routine.nextRunAt) return { accountFailures: 0 };
-      const nextRunAt =
-        routine.watch == null ? nextCronDateAcross(routine.crons, now, routine.timezone) : now;
-      return nextRunAt && nextRunAt < routine.nextRunAt
-        ? { accountFailures: 0, nextRunAt }
-        : { accountFailures: 0 };
-    });
+  const store = routineEditStore();
+  const held = store
+    ? (await store.listBackedOff(userId)).map(({ id, spaceId }) => ({ id, spaceId }))
+    : (
+        await deps.prisma.routine.findMany({
+          where: { userId, accountFailures: { gt: 0 } },
+          select: { id: true },
+        })
+      ).map(({ id }) => ({ id, spaceId: undefined }));
+  for (const { id, spaceId } of held) {
+    await updateSchedule(
+      deps,
+      { routineId: id, userId, ...(spaceId ? { spaceId } : {}) },
+      "routine.backoff_release",
+      (routine) => {
+        if (routine.accountFailures === 0) return null;
+        if (!routine.active || !routine.nextRunAt) return { accountFailures: 0 };
+        const nextRunAt =
+          routine.watch == null ? nextCronDateAcross(routine.crons, now, routine.timezone) : now;
+        return nextRunAt && nextRunAt < routine.nextRunAt
+          ? { accountFailures: 0, nextRunAt }
+          : { accountFailures: 0 };
+      },
+    );
   }
 }
 
+/** Tries of the store path before an overlapping writer is given the schedule. */
+const STORE_SCHEDULE_TRIES = 5;
+
 /**
- * Reads and writes the routine under its row lock, so a success and a failure of overlapping
- * runs cannot interleave and undo each other's schedule.
+ * The store path of `updateSchedule`: no row lock, so the read is fenced on `updatedAt` (every
+ * write bumps it) and redone when another writer got in between. `change` is pure, so a retry is
+ * safe, and the loser of a race sees the winner's schedule and changes that one.
+ */
+async function updateScheduleInStore(
+  store: NonNullable<ReturnType<typeof routineEditStore>>,
+  run: RoutineRunRef & { spaceId: string },
+  change: ScheduleChange,
+): Promise<{ spaceId: string; nextRunAt?: Date } | null> {
+  return retry(
+    async () => {
+      const routine = await store.get(run.spaceId, run.routineId);
+      if (!routine || routine.userId !== run.userId) return null;
+      const data = change({ ...routine, crons: [...routine.crons] });
+      if (!data) return null;
+      const written = await store.update(run.spaceId, run.routineId, data, {
+        expect: { updatedAt: routine.updatedAt },
+      });
+      if (!written) throw new ScheduleRaceError();
+      return { spaceId: run.spaceId, nextRunAt: data.nextRunAt };
+    },
+    {
+      attempts: STORE_SCHEDULE_TRIES,
+      delayMs: 0,
+      retryable: (error) => error instanceof ScheduleRaceError,
+    },
+  );
+}
+
+class ScheduleRaceError extends Error {
+  constructor() {
+    super("the routine's schedule kept changing under the write");
+  }
+}
+
+type ScheduleChange = (
+  routine: RoutineSchedule,
+) => { accountFailures: number; nextRunAt?: Date } | null;
+
+/**
+ * Reads and writes the routine under its row lock (Postgres) or a fence on its last write (the
+ * RoutineStore, when `DAL_ROUTINES_APPROVALS` is on and the run names its Space), so a success
+ * and a failure of overlapping runs cannot interleave and undo each other's schedule.
  */
 async function updateSchedule(
   deps: RoutineBackoffDeps,
   run: RoutineRunRef,
   logMessage: string,
-  change: (routine: RoutineSchedule) => { accountFailures: number; nextRunAt?: Date } | null,
+  change: ScheduleChange,
 ): Promise<void> {
   const { routineId } = run;
   try {
-    const changed = await deps.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      await tx.$queryRaw`SELECT id FROM routines WHERE id = ${routineId} FOR UPDATE`;
-      const routine = await tx.routine.findUnique({
-        where: { id: routineId },
-        select: {
-          active: true,
-          crons: true,
-          timezone: true,
-          watch: true,
-          nextRunAt: true,
-          accountFailures: true,
-          userId: true,
-          spaceId: true,
-        },
-      });
-      if (routine && routine.userId !== run.userId) return null;
-      const data = routine ? change(routine) : null;
-      if (!routine || !data) return null;
-      await tx.routine.update({ where: { id: routineId }, data });
-      return { spaceId: routine.spaceId, nextRunAt: data.nextRunAt };
-    });
+    const store = routineEditStore();
+    const changed =
+      store && run.spaceId
+        ? await updateScheduleInStore(store, { ...run, spaceId: run.spaceId }, change)
+        : await deps.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+            await tx.$queryRaw`SELECT id FROM routines WHERE id = ${routineId} FOR UPDATE`;
+            const routine = await tx.routine.findUnique({
+              where: { id: routineId },
+              select: {
+                active: true,
+                crons: true,
+                timezone: true,
+                watch: true,
+                nextRunAt: true,
+                accountFailures: true,
+                userId: true,
+                spaceId: true,
+              },
+            });
+            if (routine && routine.userId !== run.userId) return null;
+            const data = routine ? change(routine) : null;
+            if (!routine || !data) return null;
+            await tx.routine.update({ where: { id: routineId }, data });
+            return { spaceId: routine.spaceId, nextRunAt: data.nextRunAt };
+          });
     if (!changed) return;
     await deps.events?.publishSpaceChange?.(changed.spaceId, "routines");
     if (changed.nextRunAt) await deps.jobs.enqueue(routineWakeupJob(routineId, changed.nextRunAt));

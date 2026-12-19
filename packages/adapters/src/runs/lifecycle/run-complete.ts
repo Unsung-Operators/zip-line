@@ -205,7 +205,11 @@ export async function completeRun(ctx: RunContext) {
   if (!completed) return;
   ctx.stopHeartbeatAfterCompletion();
   if (run.trigger === "routine" && run.routineId) {
-    await clearRoutineBackoff(deps, { routineId: run.routineId, userId: run.userId });
+    await clearRoutineBackoff(deps, {
+      routineId: run.routineId,
+      userId: run.userId,
+      spaceId: run.spaceId,
+    });
     await deleteSpentRoutine(deps, {
       spaceId: run.spaceId,
       routineId: run.routineId,

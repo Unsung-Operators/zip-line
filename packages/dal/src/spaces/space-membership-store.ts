@@ -20,6 +20,8 @@ export interface SpaceMembershipStore {
   isShared(spaceId: string): Promise<boolean>;
   /** Every member of the space, in no particular order. */
   list(spaceId: string): Promise<SpaceMembership[]>;
+  /** The ids of every space the user belongs to, in no particular order. */
+  spacesOf(userId: string): Promise<string[]>;
 }
 
 export const SPACE_MEMBERSHIP_STORE = defineStore<SpaceMembershipStore>("SpaceMembershipStore");
