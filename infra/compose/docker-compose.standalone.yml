@@ -564,6 +564,7 @@ services:
       https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
       no_proxy: ${no_proxy:-${NO_PROXY:-}}
       RAKAZO_PROXY_CONNECT_BY_HOSTNAME_HOSTS:
+      LAMBDA_RUN_SIZES:
       ACCOUNT_ORG_BOT_MODE:
       CREDIT_WALLET_MODE:
       CREDIT_LEDGER_MODE:

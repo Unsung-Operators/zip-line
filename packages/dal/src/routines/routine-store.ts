@@ -123,6 +123,11 @@ export type RoutineRemoveOptions = {
 };
 
 export interface RoutineStore {
+  /**
+   * Loaders the backend needs and was built without (DynamoDB: `pausedSpaces`, `spacesOf`,
+   * `runActivity`). Absent or empty means complete; `routineStoresFor` refuses to start with any.
+   */
+  readonly missingLoaders?: readonly string[];
   get(spaceId: string, id: string): Promise<RoutineRecord | undefined>;
   /** Routines of the scope, oldest first (ties by id). */
   list(scope: RoutineScope): Promise<RoutineRecord[]>;

@@ -8,8 +8,8 @@ import type {
 } from "@rakazo/contracts";
 import { chatThreadKey, messageAuthorName, shownBotThreadId } from "@rakazo/core";
 import type { ComponentProps } from "react";
-import { useEffect } from "react";
-import { forwardComposerOffers } from "../../../lib/composer/composer-draft";
+import { useEffect, useRef } from "react";
+import { carryComposerDraft, forwardComposerOffers } from "../../../lib/composer/composer-draft";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import type { Panel } from "../right-panel-state";
 import type { SettingsSection } from "../shell-overlay-url";
@@ -81,6 +81,16 @@ export function ChatComposerArea({
   const draftKey = inGroup
     ? chatKey
     : chatThreadKey(chatKey, shownBotThreadId(active?.id, activeSnapshot, active?.threadId));
+  // Opening a thread swaps the key once its snapshot lands; a draft typed just before follows it.
+  const snapshotShown = !inGroup && !!active && activeSnapshot?.botId === active.id;
+  const prevDraft = useRef({ chatKey, draftKey, snapshotShown });
+  if (prevDraft.current.draftKey !== draftKey || prevDraft.current.chatKey !== chatKey) {
+    const prev = prevDraft.current;
+    if (prev.chatKey === chatKey && !prev.snapshotShown && snapshotShown) {
+      carryComposerDraft(prev.draftKey, draftKey);
+    }
+  }
+  prevDraft.current = { chatKey, draftKey, snapshotShown };
   useEffect(() => forwardComposerOffers(chatKey, draftKey), [chatKey, draftKey]);
   if (!active && !activeGroup) return null;
   const { replyTarget } = composer;

@@ -5,6 +5,7 @@ import { hasValidBearerToken } from "@rakazo/core/node/secrets-guard";
 import { spacePaused } from "@rakazo/db";
 import type { Hono } from "hono";
 import { readBoundedBytes } from "../http/http-body.js";
+import { requestedRunSize } from "../lambda/run-size.js";
 import { formatWebhookPrompt } from "../messaging/inbound-delivery.prompt.js";
 import { mountGithubWebhookRoute } from "./github-webhook.js";
 import type { WebhookDeps, WebhookSecretCache } from "./webhook-inbound.js";
@@ -45,6 +46,10 @@ export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps) {
 
   app.post("/api/v1/bots/:botId/webhook", async (c) => {
     const unauthorized = () => c.json({ error: "Unauthorized" }, 401);
+
+    // Only checked when LAMBDA_RUN_SIZES is set; #14 resolves the size and records it on the run.
+    const runSize = requestedRunSize({ url: c.req.url, header: (name) => c.req.header(name) });
+    if (!runSize.ok) return c.json({ error: runSize.error }, 400);
 
     // Reject oversized bodies before target lookup so size limits do not reveal active bots.
     const bytes = await readBoundedBytes(c.req.raw, WEBHOOK_MAX_BODY_BYTES, undefined, {

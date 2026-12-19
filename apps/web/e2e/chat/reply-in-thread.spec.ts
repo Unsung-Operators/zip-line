@@ -44,8 +44,14 @@ test("reply in thread starts a thread and the run answers inside it", async ({
   await expect(transcript.getByText(parentText)).toHaveCount(0);
 
   const inThread = `in-thread-${stamp}`;
-  await composer.fill(inThread);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  // Opening the thread swaps the composer's draft key once the thread's snapshot lands, which
+  // remounts the composer and drops a draft typed just before. Retype until it sticks.
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await expect(async () => {
+    await composer.fill(inThread);
+    await expect(send).toBeEnabled({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await send.click();
   await expect(transcript.locator("[data-message-id]").filter({ hasText: inThread })).toBeVisible({
     timeout: 20_000,
   });

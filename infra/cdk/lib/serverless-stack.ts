@@ -168,7 +168,13 @@ export class ZiplineServerlessStack extends Stack {
       });
     };
 
-    const api = fn("Api", "api", 1024, Duration.seconds(29));
+    // The API Lambda runs the real app (S2, #13) when `scripts/build-api-lambda.mjs` has bundled
+    // it (the `build` step in cdk.json); otherwise it keeps the placeholder handler.
+    const apiBundle = fileURLToPath(new URL("../dist/api", import.meta.url));
+    const apiCode = existsSync(`${apiBundle}/index.js`)
+      ? lambda.Code.fromAsset(apiBundle)
+      : undefined;
+    const api = fn("Api", "api", 1024, Duration.seconds(29), apiCode);
     table.grantReadWriteData(api);
     bus.grantPublish(api);
     payloads.grantReadWrite(api);
@@ -223,6 +229,19 @@ export class ZiplineServerlessStack extends Stack {
     this.httpApi = new apigw.HttpApi(this, "HttpApi", {
       apiName: `${name}-http`,
       defaultIntegration: new integrations.HttpLambdaIntegration("ApiIntegration", api),
+      // Browsers call the API with the session cookie, so credentials are allowed and the
+      // origins are an explicit list (a wildcard is refused with credentials).
+      ...(config.corsOrigins.length > 0
+        ? {
+            corsPreflight: {
+              allowOrigins: config.corsOrigins,
+              allowCredentials: true,
+              allowMethods: [apigw.CorsHttpMethod.ANY],
+              allowHeaders: ["content-type", "authorization", "x-run-size"],
+              maxAge: Duration.hours(1),
+            },
+          }
+        : {}),
     });
 
     const wsIntegration = new integrations.WebSocketLambdaIntegration("SocketIntegration", socket);
