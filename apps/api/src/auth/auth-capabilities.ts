@@ -9,6 +9,7 @@ import type { AppEnv } from "../env.js";
 import { nativePasskeys } from "../http/app-association.js";
 
 export { authDatabase } from "./auth-database.js";
+export { authStores, spaceDirectory } from "./workspaces.js";
 
 import { mountFirstAccount } from "./first-account.js";
 import { cacheFirstAccountAvailability, firstAccountAvailable } from "./first-account-link.js";

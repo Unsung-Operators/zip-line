@@ -30,9 +30,45 @@ Key design (system items, no tenant; people exist before they have a space):
 No secret values live in this code. Only the names `AUTH_STORE_MODE`, `DB_BACKEND` and
 `DYNAMODB_TABLE` are involved.
 
-## Still on Prisma (next D4 parts)
+## Part 2: spaces, membership and the first workspace
 
-- Sign-in hooks in `packages/auth/src/index.ts` (first space bootstrap, membership lookups,
-  page apps, SCIM, passkey and phone pairing helpers).
-- Request membership checks (`requireMembershipStatus`, `spacePaused`) in `apps/api/src/auth`.
-- Spaces, members, invitations, organizations and bots writes (`apps/api/src/{spaces,bots,account}`).
+`SPACE_DIRECTORY_MODE=dal` with `DB_BACKEND=dynamodb` keeps spaces and memberships in the DynamoDB
+table. Unset or `legacy` is unchanged (PostgreSQL). It is separate from `AUTH_STORE_MODE` so each can
+be turned on and rolled back alone; turn both on for a DynamoDB-only sign-in.
+
+`SpaceDirectoryStore` (`packages/dal/src/spaces/space-directory-store*.ts`, DynamoDB only) has three
+calls:
+
+- `hasMembership(userId)`: one Query on `gsi1`, `Limit 1`.
+- `open({ userId, spaceId?, organizationId? })`: the Space a request acts in and whether it is paused.
+  With a Space id it is that Space or nothing (not a member). Without, it Queries the user's Spaces,
+  BatchGets the Space items, skips Spaces being deleted and picks with `pickOpenedSpace`: unpaused
+  first, then the organization's default Space, then the oldest, then the lowest id. This is the
+  order PostgreSQL uses.
+- `provisionPersonal({ userId, spaceId, name, slug })`: creates the personal organization (its slug
+  claim makes concurrent calls converge on one), then the default Space item and the owner's member
+  item with `UpdateItem ... if_not_exists`, so repeating never overwrites a pause or a role.
+
+Items: the Space item (`T#<space>#Space#<space>`, `#`) gains `organizationId`, `name`, `isDefault`,
+`createdByUserId`, `createdAt` and `deletingAt`; the member item gains `organizationId` and
+`createdAt`. The membership and state stores read the same items and need no change.
+
+Wiring:
+
+- `createAuth` takes `workspaces` (`hasWorkspace`, `provision`) in place of its `spaceMember` lookup
+  and `bootstrapUserSpace` on the first sign-in. With it set, page apps (PostgreSQL only) are not
+  revoked or moved by session hooks.
+- `requestSessions` takes `directory`; `directoryMembership` replaces `requireMembershipStatus`,
+  using the session's pinned organization when it has one. The pause check comes from the same read.
+- `apps/api/src/auth/workspaces.ts` builds both from the DAL.
+
+Not done, so sign-in still touches PostgreSQL in these places:
+
+- first-account setup, the CLI owner bootstrap and messaging inbound (`bootstrapUserSpace`);
+- the session's "recent organization" pin: with no pin the best Space is opened on each request;
+- SCIM, passkey and phone pairing helpers, and `revokeUnprovenCredentials`;
+- the personal memory document and notification preference rows that PostgreSQL bootstrap creates;
+- writes for new Spaces, members, invitations and bots from the API (next D4 part).
+
+No secret values appear in the code or here; the only names are `SPACE_DIRECTORY_MODE`,
+`AUTH_STORE_MODE`, `DB_BACKEND` and `DYNAMODB_TABLE`.

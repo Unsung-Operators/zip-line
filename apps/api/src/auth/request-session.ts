@@ -1,4 +1,5 @@
 import type { Auth } from "@rakazo/auth";
+import type { SpaceDirectoryStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import { IsolationError, requireMembershipStatus, SpacePausedError, spacePaused } from "@rakazo/db";
 import { enrichLogContext, warnExpectedFailure } from "@rakazo/logging";
@@ -27,8 +28,41 @@ export async function actorFromMembership<T>(membership: Promise<T>): Promise<T 
   }
 }
 
+/** `requireMembershipStatus` for spaces kept in the DynamoDB directory. */
+export async function directoryMembership(
+  directory: SpaceDirectoryStore,
+  user: { id: string; email: string },
+  spaceId: string | null | undefined,
+  session: { activeOrganizationId?: string | null },
+) {
+  const opened =
+    (!spaceId &&
+      session.activeOrganizationId &&
+      (await directory.open({ userId: user.id, organizationId: session.activeOrganizationId }))) ||
+    (await directory.open({ userId: user.id, spaceId }));
+  if (!opened) throw new IsolationError("No personal space");
+  return {
+    actor: {
+      userId: user.id,
+      spaceId: opened.spaceId,
+      email: user.email,
+      isDeploymentOwner: false,
+    },
+    spacePaused: opened.paused,
+  };
+}
+
 /** Who sent a request: its session, and the member it acts as in the Space it names. */
-export function requestSessions({ auth, prisma }: { auth: Auth; prisma: PrismaClient }) {
+export function requestSessions({
+  auth,
+  prisma,
+  directory,
+}: {
+  auth: Auth;
+  prisma: PrismaClient;
+  /** Set when spaces live on DynamoDB; unset reads them from PostgreSQL. */
+  directory?: SpaceDirectoryStore;
+}) {
   // Reading a session here can renew it. The browser must get the renewed cookie too,
   // or it keeps the one from sign-in and is signed out when that one expires.
   const renewedSessionCookies = new WeakMap<Request, string[]>();
@@ -66,7 +100,9 @@ export function requestSessions({ auth, prisma }: { auth: Auth; prisma: PrismaCl
     const session = await readSession(request, disableRefresh);
     if (!session?.user) return null;
     const membership = await actorFromMembership(
-      requireMembershipStatus(prisma, session.user, spaceId, session.session),
+      directory
+        ? directoryMembership(directory, session.user, spaceId, session.session)
+        : requireMembershipStatus(prisma, session.user, spaceId, session.session),
     );
     const rawLabs = (session.user as { labs?: unknown }).labs;
     const userLabs = Array.isArray(rawLabs) ? (rawLabs as string[]) : undefined;

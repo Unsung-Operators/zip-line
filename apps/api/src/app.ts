@@ -100,7 +100,7 @@ import { cors } from "hono/cors";
 import { finishStalledOrganizationDeletions } from "./account/account-deletion.js";
 import { mountAccountImportRoute } from "./account/account-import.js";
 import { mountExportRoutes } from "./account/export-routes.js";
-import { authDatabase, mountAuthCapabilities } from "./auth/auth-capabilities.js";
+import { authStores, mountAuthCapabilities, spaceDirectory } from "./auth/auth-capabilities.js";
 import {
   authLibraryLogger,
   emptyAuthBodyAsJson,
@@ -363,7 +363,6 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   configureCreditStores(dal, dalModule);
   // DAL_ROUTINES_APPROVALS puts the routine and approval-rule reads on the stores of DB_BACKEND.
   useRoutineStores(dalModule.routineStoresFor(dal));
-  // Memory documents live on the configured backend; Postgres runs today's queries unchanged.
   const memory = new MarkdownMemoryStore(prisma, dal.store(dalModule.MEMORY_DOCUMENT_STORE));
   const { messaging, installations: messagingInstallations } = messagingOverride
     ? { messaging: messagingOverride, installations: undefined }
@@ -497,7 +496,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const directory = await scimDirectory(prisma, env);
   const mcpAuth = await prepareMcpAuthorization(env, prisma);
   const auth = createAuth(prisma, {
-    database: authDatabase(dal),
+    ...authStores(dal),
     mcpOAuthPlugins: mcpAuth?.plugins,
     directoryProvisioning: Boolean(directory),
     apiKeyRequestsPerMinute: env.apiKeyRequestsPerMinute,
@@ -773,6 +772,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const { readSession, sendRenewedCookies, requestSession, sessionActor } = requestSessions({
     auth,
     prisma,
+    directory: spaceDirectory(dal),
   });
   app.use("*", sendRenewedCookies);
   preventSessionResponseCaching(app);
