@@ -234,7 +234,11 @@ async function stopStuckToolLoop(ctx: RunContext, toolName: string, refusal?: To
   );
   ctx.stopHeartbeatAfterCompletion();
   if (run.trigger === "routine" && run.routineId) {
-    await clearRoutineBackoff(deps, { routineId: run.routineId, userId: run.userId });
+    await clearRoutineBackoff(deps, {
+      routineId: run.routineId,
+      userId: run.userId,
+      spaceId: run.spaceId,
+    });
   }
   await enqueueSteeringContinuation(deps, stopped.continuationRunId);
   if (run.trigger === "bot_message") {

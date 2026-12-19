@@ -2,7 +2,7 @@ import { isServerRunError, normalizeRunError } from "@rakazo/core";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import type { RoutineRunRef } from "./routine-backoff.js";
-import { routineById } from "./routine-stores.js";
+import { routineById, routineEditStore } from "./routine-stores.js";
 import { routineHomeThreadId } from "./routine-thread.js";
 import { postRoutineWatchMessage } from "./routine-watch.js";
 
@@ -81,6 +81,30 @@ function failureCause(error: string): string {
 }
 
 /**
+ * The pause on the RoutineStore: the routine is read for its `updatedAt`, the streak is judged on
+ * it, and the write applies only while the routine is still active and unchanged. A racing
+ * failure that paused it first leaves this one nothing to write, so the message posts once.
+ */
+async function pauseInStore(
+  store: NonNullable<ReturnType<typeof routineEditStore>>,
+  deps: RoutineFailurePauseDeps,
+  run: RoutineRunRef & { spaceId: string },
+  now: Date,
+) {
+  const routine = await store.get(run.spaceId, run.routineId);
+  if (!routine?.active || routine.userId !== run.userId) return null;
+  const streak = await failingStreak(deps.prisma, run, "store");
+  if (!streak) return null;
+  const written = await store.update(
+    run.spaceId,
+    run.routineId,
+    { active: false, nextRunAt: null, failurePausedAt: now, failurePaused: true },
+    { expect: { updatedAt: routine.updatedAt, active: true } },
+  );
+  return written ? streak : null;
+}
+
+/**
  * A run of the routine just failed for a reason the user has to fix. If the owner's last runs
  * all failed the same way, turn the routine off and say why in its chat. Cancelled runs are
  * skipped, and a success or any other failure breaks the streak.
@@ -95,19 +119,23 @@ export async function pauseRoutineAfterRepeatedFailures(
     failingStreak(deps.prisma, run, "store"),
   );
   if (!latest) return;
-  // Under the routine's lock, so overlapping failures pause it and post the message once.
+  const store = routineEditStore();
+  // Under the routine's lock (or, on the store, a fence on its last write), so overlapping
+  // failures pause it and post the message once.
   const paused = await bestEffort(
     "routine failure pause",
-    deps.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      await tx.$queryRaw`SELECT id FROM routines WHERE id = ${run.routineId} FOR UPDATE`;
-      const streak = await failingStreak(tx, run);
-      if (!streak) return null;
-      await tx.routine.update({
-        where: { id: run.routineId },
-        data: { active: false, nextRunAt: null, failurePausedAt: now, failurePaused: true },
-      });
-      return streak;
-    }),
+    store
+      ? pauseInStore(store, deps, run, now)
+      : deps.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+          await tx.$queryRaw`SELECT id FROM routines WHERE id = ${run.routineId} FOR UPDATE`;
+          const streak = await failingStreak(tx, run);
+          if (!streak) return null;
+          await tx.routine.update({
+            where: { id: run.routineId },
+            data: { active: false, nextRunAt: null, failurePausedAt: now, failurePaused: true },
+          });
+          return streak;
+        }),
   );
   if (!paused) return;
   const { kind, summary } = normalizeRunError(paused.error);
