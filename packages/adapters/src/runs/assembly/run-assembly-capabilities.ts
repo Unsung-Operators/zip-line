@@ -174,7 +174,7 @@ export async function startTurnModel(
       message,
     );
     if (failed && run.trigger === "routine" && run.routineId) {
-      const ref = { routineId: run.routineId, userId: run.userId };
+      const ref = { routineId: run.routineId, userId: run.userId, spaceId: run.spaceId };
       if (accountFailure) await backOffRoutineAfterAccountError(deps, ref);
       // The model setup the user chose cannot start, which only they can change.
       await pauseRoutineAfterRepeatedFailures(deps, {
