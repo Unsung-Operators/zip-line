@@ -34,6 +34,7 @@ describeCreditWalletContract(
         chooseFunding: (org, funding) => system(() => inner.chooseFunding(org, funding)),
         markCheckoutPending: (org) => system(() => inner.markCheckoutPending(org)),
         activateFunded: (org, options) => system(() => inner.activateFunded(org, options)),
+        claimGrantSpent: (org) => system(() => inner.claimGrantSpent(org)),
       },
       newOrganization: async () => {
         const id = `wallet-contract-${randomUUID()}`;

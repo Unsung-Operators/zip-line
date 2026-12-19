@@ -28,6 +28,8 @@ type EntryRow = {
   provider: string | null;
   model: string | null;
   usage: unknown;
+  providerRequestId: string | null;
+  reconciliationState: string | null;
   createdAt: Date;
 };
 
@@ -44,9 +46,33 @@ function toEntry(row: EntryRow): CreditEntry {
     pending: row.pending,
     callId: row.callId,
     attribution: attribution as CreditEntryAttribution,
+    providerRequestId: row.providerRequestId,
+    reconciliationState: row.reconciliationState,
     createdAt: row.createdAt,
   };
 }
+
+type LotRow = {
+  id: string;
+  organizationId: string;
+  amountMicros: bigint;
+  availableMicros: bigint;
+  usedMicros: bigint;
+  expiredMicros: bigint;
+  expiresAt: Date | null;
+  createdAt: Date;
+};
+
+const toLot = (row: LotRow): CreditLot => ({
+  id: row.id,
+  organizationId: row.organizationId,
+  amountMicros: Number(row.amountMicros),
+  availableMicros: Number(row.availableMicros),
+  usedMicros: Number(row.usedMicros),
+  expiredMicros: Number(row.expiredMicros),
+  expiresAt: row.expiresAt,
+  createdAt: row.createdAt,
+});
 
 const positive = (value: number, label: string) => {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid ${label}`);
@@ -113,6 +139,48 @@ export function createPostgresCreditLedgerStore(prisma: Db): CreditLedgerStore {
       return row ? toEntry(row) : null;
     },
 
+    async getEntryByCall(callId) {
+      const row = await prisma.modelCreditEntry.findUnique({ where: { callId } });
+      return row ? toEntry(row) : null;
+    },
+
+    async lotOfSource(organizationId, source) {
+      const entry = await prisma.modelCreditEntry.findUnique({ where: { source } });
+      if (!entry || entry.organizationId !== organizationId) return null;
+      const row = await prisma.modelCreditLot.findUnique({ where: { id: entry.id } });
+      return row ? toLot(row) : null;
+    },
+
+    async recordReceipt(entryId, usage, providerRequestId) {
+      await prisma.modelCreditEntry.updateMany({
+        where: { id: entryId, pending: true },
+        data: {
+          usage: JSON.parse(JSON.stringify(usage)),
+          ...(providerRequestId ? { providerRequestId } : {}),
+        },
+      });
+    },
+
+    async setProviderRequestId(entryId, providerRequestId) {
+      await prisma.modelCreditEntry.updateMany({
+        where: { id: entryId, providerRequestId: null },
+        data: { providerRequestId },
+      });
+    },
+
+    async setReconciliation(entryId, update) {
+      await prisma.modelCreditEntry.update({
+        where: { id: entryId },
+        data: {
+          reconciliationState: update.state,
+          ...(update.providerRequestId ? { providerRequestId: update.providerRequestId } : {}),
+          ...(update.nextReconcileAt !== undefined
+            ? { nextReconcileAt: update.nextReconcileAt }
+            : {}),
+        },
+      });
+    },
+
     async listEntries(organizationId, options = {}) {
       const rows = await prisma.modelCreditEntry.findMany({
         where: {
@@ -134,18 +202,7 @@ export function createPostgresCreditLedgerStore(prisma: Db): CreditLedgerStore {
           { id: "asc" },
         ],
       });
-      return rows.map(
-        (row): CreditLot => ({
-          id: row.id,
-          organizationId: row.organizationId,
-          amountMicros: Number(row.amountMicros),
-          availableMicros: Number(row.availableMicros),
-          usedMicros: Number(row.usedMicros),
-          expiredMicros: Number(row.expiredMicros),
-          expiresAt: row.expiresAt,
-          createdAt: row.createdAt,
-        }),
-      );
+      return rows.map(toLot);
     },
   };
 }

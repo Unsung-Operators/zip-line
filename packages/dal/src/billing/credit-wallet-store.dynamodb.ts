@@ -151,6 +151,15 @@ export function createDynamoCreditWalletStore(handle: DynamoHandle): CreditWalle
       await ensure(organizationId);
       await update(organizationId, "SET #pending = :yes", "attribute_exists(pk)", { ":yes": true });
     },
+    async claimGrantSpent(organizationId) {
+      await ensure(organizationId);
+      return update(
+        organizationId,
+        "SET grantSpentAt = :now",
+        "attribute_not_exists(grantSpentAt)",
+        { ":now": Date.now() },
+      );
+    },
     async activateFunded(organizationId, { afterPurchase }) {
       await ensure(organizationId);
       const activate = "SET #mode = :mode, #pending = :no";

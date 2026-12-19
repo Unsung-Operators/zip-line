@@ -245,7 +245,6 @@
   "packages/adapters/src/messaging/team-chat/team-chat-tools.ts",
   "packages/adapters/src/messaging/team-chat/team-chat.ts",
   "packages/adapters/src/model-credits/routing.ts",
-  "packages/adapters/src/models/credits/model-credit-observer.ts",
   "packages/adapters/src/models/credits/model-credit-reconciler.ts",
   "packages/adapters/src/models/model-ai-recipient.ts",
   "packages/adapters/src/models/model-credential-list.ts",

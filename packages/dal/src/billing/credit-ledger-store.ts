@@ -24,6 +24,10 @@ export type CreditEntry = {
   readonly pending: boolean;
   readonly callId: string | null;
   readonly attribution: CreditEntryAttribution;
+  /** The provider's id of the call, once a receipt or the stream reported it. */
+  readonly providerRequestId: string | null;
+  /** The reconciler's bookkeeping of a call: `pending` until a final cost is known, then `complete`. */
+  readonly reconciliationState: string | null;
   readonly createdAt: Date;
 };
 
@@ -83,6 +87,26 @@ export interface CreditLedgerStore {
   /** Moves the remaining balance of every due lot to expired; returns the amount expired. */
   expire(organizationId: string, now?: Date): Promise<{ expiredMicros: number }>;
   getEntry(entryId: string): Promise<CreditEntry | null>;
+  /** The reservation of a call, whichever organization holds it. */
+  getEntryByCall(callId: string): Promise<CreditEntry | null>;
+  /** The lot a purchase or grant `source` created, or null. */
+  lotOfSource(organizationId: string, source: string): Promise<CreditLot | null>;
+  /**
+   * Keeps what the provider reported on a reservation that is still pending (a settled one keeps
+   * its record), with the provider's request id when it has one.
+   */
+  recordReceipt(entryId: string, usage: unknown, providerRequestId?: string | null): Promise<void>;
+  /** Sets the provider's request id of a reservation that has none yet. */
+  setProviderRequestId(entryId: string, providerRequestId: string): Promise<void>;
+  /** The reconciler's bookkeeping; an omitted `nextReconcileAt` stays, null clears it. */
+  setReconciliation(
+    entryId: string,
+    update: {
+      state: "pending" | "complete";
+      nextReconcileAt?: Date | null;
+      providerRequestId?: string | null;
+    },
+  ): Promise<void>;
   listEntries(
     organizationId: string,
     options?: { before?: Date; limit?: number },

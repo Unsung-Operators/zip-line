@@ -1,17 +1,18 @@
 import type { ModelCallObserver, ProductAnalytics } from "@rakazo/adapter-kit";
 import { HOSTED_MODEL_CREDITS_REQUIRED_ERROR } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import {
-  claimFirstGrantSpend,
-  creditAccount,
-  organizationForMember,
-  recordModelCreditReceipt,
-  reserveModelCredits,
-} from "@rakazo/db";
+import { organizationForMember } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 
 import { modelCreditOfferings, offeringUsage } from "../../model-credits/offerings.js";
 import { maximumModelCallCost } from "../../runtime/pi/usage/pi-usage.js";
+import {
+  claimGrantSpend,
+  creditWalletOf,
+  recordCreditReceipt,
+  reserveCredit,
+  setCreditProviderRequestId,
+} from "./credit-calls.js";
 
 export class HostedModelCreditsRequiredError extends Error {
   constructor(message: string) {
@@ -36,8 +37,8 @@ export async function hostedModelCreditObserver(
 ): Promise<ModelCallObserver> {
   const membership = await organizationForMember(prisma, scope);
   if (!membership) throw new ModelCreditAccountUnavailableError();
-  const account = await creditAccount(prisma, membership.organizationId);
-  if (account.mode !== "credits" && account.balanceMicros <= 0n)
+  const account = await creditWalletOf(prisma, membership.organizationId);
+  if (account.mode !== "credits" && account.balanceMicros <= 0)
     throw new HostedModelCreditsRequiredError(HOSTED_MODEL_CREDITS_REQUIRED_ERROR);
   // Only an own-key plan's balance can be a grant; checked until its first spend is recorded.
   let grantUnspent = Boolean(analytics) && account.mode === "byok" && !account.grantSpentAt;
@@ -60,7 +61,7 @@ export async function hostedModelCreditObserver(
             call.cacheWriteRetention,
           )
         : call.maxCostUsd;
-      const reservation = await reserveModelCredits(
+      const reservation = await reserveCredit(
         prisma,
         membership.organizationId,
         maximum ?? Number.NaN,
@@ -95,22 +96,19 @@ export async function hostedModelCreditObserver(
         usageSource: "not-started",
       };
       const priced = offering?.price ? offeringUsage(offering, receipt) : receipt;
-      await recordModelCreditReceipt(prisma, reservationId, priced);
+      await recordCreditReceipt(prisma, reservationId, priced);
       if (offering) snapshots.delete(reservationId);
       if (grantUnspent && (priced?.costUsd ?? 0) > 0) {
         grantUnspent = !(await bestEffort(
           "record the first credit grant spend",
-          claimFirstGrantSpend(prisma, membership.organizationId),
+          claimGrantSpend(prisma, membership.organizationId),
         ));
         if (!grantUnspent) analytics?.capture(scope.userId, { name: "model_credit_grant_spent" });
       }
       return priced ?? undefined;
     },
     onRequestId: async (id, providerRequestId) => {
-      await prisma.modelCreditEntry.updateMany({
-        where: { id, providerRequestId: null },
-        data: { providerRequestId },
-      });
+      await setCreditProviderRequestId(prisma, id, providerRequestId);
     },
   };
 }
