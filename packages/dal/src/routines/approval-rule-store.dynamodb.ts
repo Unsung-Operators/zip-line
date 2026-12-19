@@ -3,11 +3,12 @@ import { approvalRuleTargetKey } from "@rakazo/core";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { systemKey, tenantKey } from "../dynamodb/keys.js";
 import type {
+  ApprovalRuleChange,
   ApprovalRuleOwner,
   ApprovalRuleRecord,
   ApprovalRuleStore,
 } from "./approval-rule-store.js";
-import { ApprovalRuleStricterError } from "./approval-rule-store.js";
+import { ApprovalRuleStricterError, ApprovalRulesConflictError } from "./approval-rule-store.js";
 
 /**
  * Key design. One partition per owner: `pk = SYS#AccountApprovalRules#<userId>` for an account's
@@ -21,10 +22,17 @@ import { ApprovalRuleStricterError } from "./approval-rule-store.js";
  *   item not existing), so two saves of different effects cannot both land;
  * - remove by id: Query the partition for the id, then conditional DeleteItem on that id;
  * - remove all: Query, then BatchWrite deletes.
+ * - apply changes: one more item per owner, `sk = Version`, `v` bumped by every `applyRuleChanges`;
+ *   the steps are folded in memory per rule key, then written with the version item in one
+ *   TransactWriteItems, each item conditioned on the version just read (or not existing), so
+ *   two writers racing from one version cannot both land; the loser gets a conflict error. Plain
+ *   `save` and `remove` do not bump the version item, but they change the same rule items, which
+ *   the transaction's per-item conditions catch.
  * Reads are strongly consistent. Nothing is scanned.
  */
 const RULE = "Rule#";
 const MAX_ATTEMPTS = 8;
+const VERSION = "Version";
 
 type Item = Record<string, unknown>;
 
@@ -73,6 +81,131 @@ export function createDynamoApprovalRuleStore(handle: DynamoHandle): ApprovalRul
   }
 
   return {
+    async version(owner) {
+      const { GetCommand } = await import("@aws-sdk/lib-dynamodb");
+      const item = (
+        await handle.doc.send(
+          new GetCommand({
+            TableName: handle.table,
+            Key: { pk: partition(owner), sk: VERSION },
+            ConsistentRead: true,
+          }),
+        )
+      ).Item;
+      return String(item?.v ?? 0);
+    },
+
+    async applyRuleChanges(_spaceId, owner, changes: readonly ApprovalRuleChange[], options = {}) {
+      const { GetCommand, TransactWriteCommand } = await import("@aws-sdk/lib-dynamodb");
+      await options.verify?.();
+      const pk = partition(owner);
+      const versionItem = (
+        await handle.doc.send(
+          new GetCommand({
+            TableName: handle.table,
+            Key: { pk, sk: VERSION },
+            ConsistentRead: true,
+          }),
+        )
+      ).Item;
+      const seen = Number(versionItem?.v ?? 0);
+      if (options.expectedVersion !== undefined && options.expectedVersion !== String(seen)) {
+        throw new ApprovalRulesConflictError();
+      }
+      // The rules as they are now, folded through the steps in memory, by rule key.
+      const before = new Map((await items(owner)).map((row) => [String(row.sk), row]));
+      const after = new Map(before);
+      const saved: Array<{ sk: string }> = [];
+      let removed = 0;
+      for (const change of changes) {
+        if (change.kind === "save") {
+          const sk = sortKey(change.rule.matchKind, change.rule.matchValue);
+          const existing = after.get(sk);
+          if (existing && change.keepStricter && existing.effect !== "always_allow") {
+            throw new ApprovalRuleStricterError();
+          }
+          if (
+            !existing ||
+            existing.effect !== change.rule.effect ||
+            existing.matchValue !== change.rule.matchValue
+          ) {
+            after.set(sk, {
+              pk,
+              sk,
+              entity: "ApprovalRule",
+              v: existing ? Number(existing.v) + 1 : 0,
+              id: randomUUID().replaceAll("-", ""),
+              effect: change.rule.effect,
+              matchKind: change.rule.matchKind,
+              matchValue: change.rule.matchValue,
+              createdAt: Date.now(),
+            });
+          }
+          saved.push({ sk });
+        } else {
+          const found = [...after.values()].find((row) => row.id === change.id);
+          if (found) {
+            after.delete(String(found.sk));
+            removed += 1;
+          }
+        }
+      }
+      const writes: Array<Record<string, unknown>> = [];
+      for (const [sk, row] of after) {
+        if (before.get(sk) === row) continue;
+        const old = before.get(sk);
+        writes.push({
+          Put: {
+            TableName: handle.table,
+            Item: row,
+            ...(old
+              ? {
+                  ConditionExpression: "v = :seen",
+                  ExpressionAttributeValues: { ":seen": old.v },
+                }
+              : { ConditionExpression: "attribute_not_exists(pk)" }),
+          },
+        });
+      }
+      for (const [sk, old] of before) {
+        if (after.has(sk)) continue;
+        writes.push({
+          Delete: {
+            TableName: handle.table,
+            Key: { pk, sk },
+            ConditionExpression: "v = :seen",
+            ExpressionAttributeValues: { ":seen": old.v },
+          },
+        });
+      }
+      // The version item moves on with every call, so a racing writer from the same version loses.
+      writes.push({
+        Put: {
+          TableName: handle.table,
+          Item: { pk, sk: VERSION, entity: "ApprovalRulesVersion", v: seen + 1 },
+          ...(versionItem
+            ? { ConditionExpression: "v = :seen", ExpressionAttributeValues: { ":seen": seen } }
+            : { ConditionExpression: "attribute_not_exists(pk)" }),
+        },
+      });
+      try {
+        await handle.doc.send(new TransactWriteCommand({ TransactItems: writes as never }));
+      } catch (error) {
+        if (
+          conditionFailed(error) ||
+          (error as { name?: string }).name === "TransactionCanceledException"
+        ) {
+          throw new ApprovalRulesConflictError();
+        }
+        throw error;
+      }
+      return {
+        saved: saved.map(({ sk }) => toRecord(after.get(sk) as Item)),
+        removed,
+        version: String(seen + 1),
+      };
+    },
+
     async list(owner) {
       return (await items(owner))
         .map(toRecord)
