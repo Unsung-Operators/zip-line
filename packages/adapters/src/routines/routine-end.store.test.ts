@@ -1,14 +1,4 @@
-import type * as Db from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-const db = vi.hoisted(() => ({
-  createThreadMessageInTransaction: vi.fn(),
-  appendEventInTransaction: vi.fn(),
-}));
-vi.mock("@rakazo/db", async (importOriginal) => ({
-  ...(await importOriginal<typeof Db>()),
-  ...db,
-}));
 
 import { releaseRoutineBackoffs } from "./routine-backoff.js";
 import {
