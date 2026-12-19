@@ -1,8 +1,8 @@
 /** Executor sizes a caller may request; the same tiers the CDK stack defines. */
-export const RUN_SIZES = ["small", "medium", "large", "xlarge"] as const;
-export type RunSize = (typeof RUN_SIZES)[number];
+const RUN_SIZES = ["small", "medium", "large", "xlarge"] as const;
+type RunSize = (typeof RUN_SIZES)[number];
 
-export type RunSizeRequest = { ok: true; size: RunSize | undefined } | { ok: false; error: string };
+type RunSizeRequest = { ok: true; size: RunSize | undefined } | { ok: false; error: string };
 
 /**
  * Reads the requested run size from `?size=` or the `x-run-size` header. Only checked when
