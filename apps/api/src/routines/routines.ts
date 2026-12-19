@@ -3,7 +3,9 @@ import { routineWakeupJob } from "@rakazo/adapter-kit";
 import type { OwnerComputerRefusal } from "@rakazo/adapters";
 import {
   botsWithEventRoutines,
+  findActorRoutine,
   firstWatchCheck,
+  listActorRoutines,
   listAgentSkillRecords,
   ownerComputerRefusal,
   parseRoutineWatch,
@@ -36,7 +38,6 @@ import {
   Prisma,
   readHistoryControls,
   readJsonColumn,
-  routineActorVisibleWhere,
 } from "@rakazo/db";
 import type { RouterDeps } from "../router.js";
 import type { RouterContext } from "../routes/context.js";
@@ -336,9 +337,7 @@ export async function listRoutinesDto(
   botId: string,
   knownBotOwners?: ReadonlyMap<string, string>,
 ) {
-  const rows = await deps.prisma.routine.findMany({
-    where: { botId, spaceId: actor.spaceId, AND: [routineActorVisibleWhere(actor.userId)] },
-  });
+  const rows = await listActorRoutines(deps.prisma, actor, [botId]);
   return routineViews(deps, actor, rows, knownBotOwners);
 }
 
@@ -371,9 +370,7 @@ export async function routineTestTarget(
   actor: Actor,
   routineId: string,
 ) {
-  const routine = await prisma.routine.findFirst({
-    where: { id: routineId, spaceId: actor.spaceId, AND: [routineActorVisibleWhere(actor.userId)] },
-  });
+  const routine = await findActorRoutine(prisma, actor, routineId);
   if (!routine) throw new IsolationError();
   const bot = await repos.getBot(actor, routine.botId);
   // A private routine runs only in its member's own chat with a private bot.

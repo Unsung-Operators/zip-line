@@ -3,10 +3,14 @@ import { routineJobKey, routineWakeupJob } from "@rakazo/adapter-kit";
 import {
   assertFeatureEnabled,
   botsWithEventRoutines,
+  createRoutineRow,
+  deleteRoutineRow,
   eventFiltersAfterUpdate,
+  findActorRoutine,
   firstWatchCheck,
   hasRoutineEvents,
   isMcpEventRetryable,
+  listActorRoutines,
   listAgentSkillRecords,
   lockOwnerComputerApproval,
   McpEventRequestError,
@@ -189,13 +193,11 @@ export function routinesRoutes(ctx: RouterContext) {
           },
           select: { id: true, userId: true },
         });
-        const rows = await deps.prisma.routine.findMany({
-          where: {
-            botId: { in: bots.map((bot) => bot.id) },
-            spaceId: actor.spaceId,
-            AND: [routineActorVisibleWhere(actor.userId)],
-          },
-        });
+        const rows = await listActorRoutines(
+          deps.prisma,
+          actor,
+          bots.map((bot) => bot.id),
+        );
         const botOwners = new Map(bots.map((bot) => [bot.id, bot.userId]));
         const views = await routineViews(deps, actor, rows, botOwners);
         return bots.map((bot) => ({
@@ -289,7 +291,7 @@ export function routinesRoutes(ctx: RouterContext) {
           { end: true, nextRun: true },
         );
         if (endError) throw new ClientError("BAD_REQUEST", endError);
-        const row = await deps.prisma.routine.create({ data });
+        const row = await createRoutineRow(deps.prisma, data);
         await announceRoutine(context.actor, bot, row);
         await postRoutineNotice(deps, {
           ...routineNoticeTarget(row),
@@ -302,13 +304,8 @@ export function routinesRoutes(ctx: RouterContext) {
       update: authed.routines.update.handler(async ({ context, input }) => {
         assertRoutineFeatures(input);
         // Archived bots keep their routines paused, so resolve an active parent before any write.
-        const existing = await deps.prisma.routine.findFirst({
-          where: {
-            id: input.routineId,
-            spaceId: context.actor.spaceId,
-            bot: { archivedAt: null },
-            AND: [routineActorVisibleWhere(context.actor.userId)],
-          },
+        const existing = await findActorRoutine(deps.prisma, context.actor, input.routineId, {
+          activeBotOnly: true,
         });
         if (!existing) throw new ORPCError("NOT_FOUND");
         // A routine runs with its owner's accounts, so only they change what it does. Anyone in
@@ -666,15 +663,9 @@ export function routinesRoutes(ctx: RouterContext) {
       }),
       remove: authed.routines.remove.handler(async ({ context, input }) => {
         // Any member can delete a routine, as they can turn it off.
-        const existing = await deps.prisma.routine.findFirst({
-          where: {
-            id: input.routineId,
-            spaceId: context.actor.spaceId,
-            AND: [routineActorVisibleWhere(context.actor.userId)],
-          },
-        });
+        const existing = await findActorRoutine(deps.prisma, context.actor, input.routineId);
         if (!existing) throw new IsolationError();
-        await deps.prisma.routine.delete({ where: { id: existing.id } });
+        await deleteRoutineRow(deps.prisma, context.actor.spaceId, existing.id);
         await deps.jobs.cancel(routineJobKey(existing.id));
         await postRoutineNotice(deps, {
           ...routineNoticeTarget(existing),

@@ -1,9 +1,10 @@
 import { ORPCError } from "@orpc/server";
+import { findActorRoutine } from "@rakazo/adapters";
 import type { Actor, RoutineHistory, RoutineRun, RoutineRunCursor } from "@rakazo/contracts";
 import { ROUTINE_HISTORY_PAGE_SIZE } from "@rakazo/contracts";
 import { runFailureError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { memberVisibleWhere, Prisma, routineActorVisibleWhere } from "@rakazo/db";
+import { memberVisibleWhere, Prisma } from "@rakazo/db";
 
 export async function listRoutineRuns(
   prisma: PrismaClient,
@@ -12,13 +13,8 @@ export async function listRoutineRuns(
   before?: RoutineRunCursor,
   limit = ROUTINE_HISTORY_PAGE_SIZE,
 ): Promise<RoutineHistory> {
-  const routine = await prisma.routine.findFirst({
-    where: {
-      id: routineId,
-      spaceId: actor.spaceId,
-      bot: { archivedAt: null },
-      AND: [routineActorVisibleWhere(actor.userId)],
-    },
+  const routine = await findActorRoutine(prisma, actor, routineId, {
+    activeBotOnly: true,
     select: { botId: true },
   });
   if (!routine) throw new ORPCError("NOT_FOUND");
