@@ -57,13 +57,13 @@ the work tier afterwards).
 
 ## Settings
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `RUN_FUNCTION_TIMEOUT_MS` | `900000` | function timeout the deadline is measured against |
-| `RUN_CONTINUE_AT` | `0.8` | share of the timeout after which a turn continues in a new invocation |
-| `RUN_AUTO_UPSIZE` | on | move a default-tier run to the work tier at its first work tool |
-| `RUN_UPSIZE_TOOLS` | `shell,write_file` | the work tools |
-| `LAMBDA_RUN_SIZE_WORK` | `2gb` | the work tier |
+| Variable                  | Default            | Meaning                                                               |
+| ------------------------- | ------------------ | --------------------------------------------------------------------- |
+| `RUN_FUNCTION_TIMEOUT_MS` | `900000`           | function timeout the deadline is measured against                     |
+| `RUN_CONTINUE_AT`         | `0.8`              | share of the timeout after which a turn continues in a new invocation |
+| `RUN_AUTO_UPSIZE`         | on                 | move a default-tier run to the work tier at its first work tool       |
+| `RUN_UPSIZE_TOOLS`        | `shell,write_file` | the work tools                                                        |
+| `LAMBDA_RUN_SIZE_WORK`    | `2gb`              | the work tier                                                         |
 
 ## Lambda durable functions
 
