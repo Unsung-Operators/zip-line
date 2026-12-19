@@ -22,6 +22,8 @@ x-app-environment: &app-environment # Runtime
   REALTIME_WS_SECRET:
   REALTIME_WS_SECRET_ARN:
   DYNAMODB_TABLE:
+  CHAT_MODEL_PROVIDER:
+  CHAT_MODEL_ID:
   RUN_EXECUTOR:
   LAMBDA_RUN_SIZES:
   LAMBDA_RUN_SIZE_DEFAULT:
@@ -606,8 +608,6 @@ services:
       CREDIT_LEDGER_MODE:
       AUTH_STORE_MODE:
       SPACE_DIRECTORY_MODE:
-      CHAT_MODEL_PROVIDER:
-      CHAT_MODEL_ID:
       # Sign-in, sessions, billing and inbound webhooks: API only.
       # Where the ingress forwards to: the inbound listener, never the app port.
       INGRESS_UPSTREAM_URL: http://api:${INGRESS_PORT:-3101}
