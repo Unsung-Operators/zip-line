@@ -15,6 +15,7 @@ x-app-environment: &app-environment # Runtime
   CHAT_MODEL_PROVIDER:
   CHAT_MODEL_ID:
   CHAT_STORE_MODE:
+  DB_BACKEND:
   RUN_EXECUTOR:
   LAMBDA_RUN_SIZES:
   LAMBDA_RUN_SIZE_DEFAULT:

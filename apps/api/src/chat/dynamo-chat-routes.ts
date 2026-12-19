@@ -29,6 +29,15 @@ function blockText(blocks: unknown): string {
     .join("\n\n");
 }
 
+/** The request's JSON body, or null when it is not valid JSON (a 400 for the caller, not a failure). */
+async function readJson(req: { json(): Promise<unknown> }): Promise<unknown> {
+  try {
+    return await req.json();
+  } catch {
+    return null;
+  }
+}
+
 const text = (value: unknown, max: number) =>
   typeof value === "string" && value.trim() !== "" && value.length <= max ? value : null;
 
@@ -61,7 +70,7 @@ export function dynamoChatRoutes(deps: DynamoChatRouteDeps) {
 
   app.post("/api/chat/bots", async (c) => {
     const actor = c.get("actor");
-    const body = (await c.req.json().catch(() => null)) as {
+    const body = (await readJson(c.req)) as {
       name?: unknown;
       instructions?: unknown;
     } | null;
@@ -89,7 +98,7 @@ export function dynamoChatRoutes(deps: DynamoChatRouteDeps) {
     const actor = c.get("actor");
     const bot = await ownBot(actor, c.req.param("botId"));
     if (!bot) return c.json({ error: "not found" }, 404);
-    const body = (await c.req.json().catch(() => null)) as {
+    const body = (await readJson(c.req)) as {
       text?: unknown;
       clientNonce?: unknown;
     } | null;
