@@ -12,6 +12,19 @@ function toRecord(row: Row): RoutineRecord {
 const jsonOrNull = (value: unknown) =>
   value === null ? PrismaRuntime.DbNull : (value as Prisma.InputJsonValue);
 
+const encodeCursor = (at: Date, id: string) =>
+  Buffer.from(JSON.stringify([at.getTime(), id])).toString("base64url");
+
+function decodeCursor(cursor: string): { at: Date; id: string } {
+  try {
+    const [ms, id] = JSON.parse(Buffer.from(cursor, "base64url").toString()) as [number, string];
+    if (Number.isFinite(ms) && typeof id === "string") return { at: new Date(ms), id };
+  } catch {
+    // falls through to the error below
+  }
+  throw new Error("Invalid routine due cursor.");
+}
+
 function data(patch: RoutinePatch): Prisma.RoutineUncheckedUpdateManyInput {
   const { historyControls, watch, watchState, crons, eventFilters, ...rest } = patch;
   return {
@@ -85,16 +98,41 @@ export function createPostgresRoutineStore(prisma: Pick<Db, "routine">): Routine
         return count === 0 ? undefined : toRecord(existing);
       });
     },
-    listDue(now, limit) {
-      return system("list due routines", async () =>
-        (
-          await prisma.routine.findMany({
-            where: { active: true, nextRunAt: { lte: now } },
-            orderBy: [{ nextRunAt: "asc" }, { id: "asc" }],
-            take: limit,
-          })
-        ).map(toRecord),
-      );
+    listDue(query) {
+      return system("list due routines", async () => {
+        if (query.limit <= 0) return { items: [] };
+        const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
+        const until = new Date(query.now.getTime() + (query.lookahead ?? 0));
+        const rows = await prisma.routine.findMany({
+          where: {
+            AND: [
+              {
+                active: true,
+                nextRunAt: { lte: until },
+                ...(query.excludePausedSpaces ? { space: { pausedAt: null } } : {}),
+              },
+              ...(cursor
+                ? [
+                    {
+                      OR: [
+                        { nextRunAt: { gt: cursor.at } },
+                        { nextRunAt: cursor.at, id: { gt: cursor.id } },
+                      ],
+                    },
+                  ]
+                : []),
+            ],
+          },
+          orderBy: [{ nextRunAt: "asc" }, { id: "asc" }],
+          // One more than a page tells whether another page exists.
+          take: query.limit + 1,
+        });
+        const items = rows.slice(0, query.limit).map(toRecord);
+        const last = items.at(-1);
+        return rows.length > query.limit && last?.nextRunAt
+          ? { items, nextCursor: encodeCursor(last.nextRunAt, last.id) }
+          : { items };
+      });
     },
     advance(spaceId, id, step) {
       return system("advance a routine", async () => {

@@ -8,8 +8,14 @@ describeRoutineContract(
   async () => {
     const handle = await createTestHandle();
     const id = () => randomUUID().replaceAll("-", "");
+    const paused = new Set<string>();
     return {
-      store: createDynamoRoutineStore(handle),
+      store: createDynamoRoutineStore(handle, {
+        pausedSpaces: async (ids) => new Set(ids.filter((space) => paused.has(space))),
+      }),
+      pauseSpace: async (space: string) => {
+        paused.add(space);
+      },
       spaceId: `space${id()}`,
       botId: `bot${id()}`,
       userId: `user${id()}`,
