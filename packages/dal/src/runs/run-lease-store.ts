@@ -33,7 +33,7 @@ export type NewRun = RunRef & {
  * was cancelled by its user (`cancelled` with no `error`) or by the system (`error` says why).
  * `status` is the stored text, so states the lease protocol does not know, like `cancelled`, show.
  */
-export type RunOutcome = {
+type RunOutcome = {
   readonly status: string;
   readonly error: string | null;
   readonly leaseExpiresAt: Date | null;
