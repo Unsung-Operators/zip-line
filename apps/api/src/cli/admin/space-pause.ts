@@ -9,6 +9,7 @@ import {
 } from "@rakazo/db";
 import type { AdminCommand, AdminContext, AdminResult } from "./admin-command.js";
 import { AdminCommandError } from "./admin-command.js";
+import { mirrorSpacePaused } from "./space-state-mirror.js";
 
 const AUDIT_FAILED = "The audit log could not record this; the API log has the event.";
 const STOPS_RUNS =
@@ -48,6 +49,7 @@ async function findSpace(context: AdminContext, spaceId: string) {
 async function pauseSpace(context: AdminContext, spaceId: string): Promise<AdminResult> {
   const space = await findSpace(context, spaceId);
   const changed = await setSpacePaused(context.prisma, space.id, true);
+  await mirrorSpacePaused(context.prisma, space.id, true);
   const audited = !changed || (await record("space.paused", space));
   const events = createThreadEvents(context.prisma, context.realtime);
   const stopped = await cancelPausedSpaceRuns(context.prisma, events, space.id);
@@ -76,6 +78,7 @@ async function pauseSpace(context: AdminContext, spaceId: string): Promise<Admin
 async function resumeSpace(context: AdminContext, spaceId: string): Promise<AdminResult> {
   const space = await findSpace(context, spaceId);
   const changed = await setSpacePaused(context.prisma, space.id, false);
+  await mirrorSpacePaused(context.prisma, space.id, false);
   const audited = !changed || (await record("space.resumed", space));
   await queueSteeringAfterResume(context.prisma, space.id);
   await createThreadEvents(context.prisma, context.realtime).publishSpaceChange?.(space.id, "runs");

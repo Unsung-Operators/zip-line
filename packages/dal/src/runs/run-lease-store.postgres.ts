@@ -25,6 +25,7 @@ export function createPostgresRunLeaseStore(prisma: Prisma): RunLeaseStore {
           taskId: run.taskId,
           userId: run.userId,
           trigger: run.trigger,
+          ...(run.routineId ? { routineId: run.routineId } : {}),
           status: "queued",
           wakeAt: run.wakeAt ?? null,
         },
