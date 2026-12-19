@@ -262,7 +262,7 @@ export async function failRun(
   ) {
     await backOffRoutineAfterAccountError(
       deps,
-      { routineId: run.routineId, userId: run.userId },
+      { routineId: run.routineId, userId: run.userId, spaceId: run.spaceId },
       new Date(),
       refusal?.resetAt,
     );
