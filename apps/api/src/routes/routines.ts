@@ -601,7 +601,9 @@ export function routinesRoutes(ctx: RouterContext) {
         const editStore = routineEditStore();
         // The same write through the store: the snapshot fence, the archived-bot check and, for a
         // fresh computer approval, the owner lock and pairing check are its options.
-        const writeThroughStore = async (editStore: NonNullable<typeof editStore>) => {
+        const writeThroughStore = async (
+          store: NonNullable<ReturnType<typeof routineEditStore>>,
+        ) => {
           const patch = Object.fromEntries(
             Object.entries({
               name: input.name,
@@ -629,8 +631,8 @@ export function routinesRoutes(ctx: RouterContext) {
               ...(writesSchedule ? { nextRunAt } : {}),
               ...(endChanged ? { endsAt } : {}),
             }).filter(([, value]) => value !== undefined),
-          ) as Parameters<typeof editStore.update>[2];
-          const record = await editStore.update(context.actor.spaceId, existing.id, patch, {
+          ) as Parameters<typeof store.update>[2];
+          const record = await store.update(context.actor.spaceId, existing.id, patch, {
             requireActiveBot: true,
             expect: {
               updatedAt: existing.updatedAt,
