@@ -1,5 +1,6 @@
 import type { BackgroundJobHandlers } from "@rakazo/adapter-kit";
 import { lambdaExecutorEnabled } from "@rakazo/contracts";
+import { bestEffort } from "@rakazo/logging";
 
 type ExecutorRuntime = { handlers: BackgroundJobHandlers; stop(): Promise<void> };
 
@@ -10,7 +11,7 @@ const ready = new Promise<ExecutorRuntime>((resolve, reject) => {
   fail = reject;
 });
 // A failed startup rejects on the first invocation; with no invocation yet it is not unhandled.
-ready.catch(() => undefined);
+void bestEffort("run executor startup", ready);
 
 /** True inside a Lambda function of the run executor (`RUN_EXECUTOR=lambda`): the worker then builds its job handlers and listens for nothing. */
 export function inExecutorLambda(env: Record<string, string | undefined> = process.env): boolean {

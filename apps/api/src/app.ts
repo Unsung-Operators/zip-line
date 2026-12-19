@@ -73,11 +73,7 @@ import {
 import { createAuth, emailCopyAvailable, isBlockedAuthPath } from "@rakazo/auth";
 import { createBusFromEnv } from "@rakazo/bus";
 import type { ModelCredential } from "@rakazo/contracts";
-import {
-  isLocalhostOrLoopbackIp,
-  lambdaExecutorEnabled,
-  SERVER_BUILD_HEADER,
-} from "@rakazo/contracts";
+import { isLocalhostOrLoopbackIp, SERVER_BUILD_HEADER } from "@rakazo/contracts";
 import { encryptionKeyWarning } from "@rakazo/core/node/secrets-guard";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import {
@@ -875,13 +871,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     sessionActor,
     env,
   });
-  mountRunSizeRoutes(app, {
-    prisma,
-    enabled: lambdaExecutorEnabled(process.env),
-    sizeEnv: process.env,
-    sessionActor,
-    env,
-  });
+  mountRunSizeRoutes(app, { prisma, sessionActor, env });
   mountVoiceHttpRoutes(app, { prisma, secrets, env }, (c) => sessionActor(c.req.raw), env);
   mountAccountImportRoute(
     app,

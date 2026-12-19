@@ -1,5 +1,10 @@
 import type { Actor } from "@rakazo/contracts";
-import { deploymentRunSize, normalizeRunSize, offeredRunSizes } from "@rakazo/contracts";
+import {
+  deploymentRunSize,
+  lambdaExecutorEnabled,
+  normalizeRunSize,
+  offeredRunSizes,
+} from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { memberMayListenToThread, runAsTenant, setBotRunSize, setThreadRunSize } from "@rakazo/db";
 import type { Context, Hono } from "hono";
@@ -20,13 +25,12 @@ export function mountRunSizeRoutes(
   app: Hono,
   deps: {
     prisma: PrismaClient;
-    enabled: boolean;
-    sizeEnv: Record<string, string | undefined>;
     sessionActor: (request: Request) => Promise<Actor | null>;
     env: Parameters<typeof isTrustedOrigin>[1];
   },
 ): void {
-  if (!deps.enabled) return;
+  const sizeEnv = process.env;
+  if (!lambdaExecutorEnabled(sizeEnv)) return;
   const signedIn = async (c: Context): Promise<Actor | Response> => {
     if (crossSiteCookieGet(c.req.raw, deps.env)) return c.text("Forbidden", 403, NO_STORE);
     return (await deps.sessionActor(c.req.raw)) ?? c.text("Unauthorized", 401, NO_STORE);
@@ -35,7 +39,7 @@ export function mountRunSizeRoutes(
     const body = (await c.req.json().catch(() => ({}))) as { size?: unknown };
     if (body.size === null) return null;
     const size = typeof body.size === "string" ? normalizeRunSize(body.size) : null;
-    if (!size || !offeredRunSizes(deps.sizeEnv).includes(size)) {
+    if (!size || !offeredRunSizes(sizeEnv).includes(size)) {
       return c.json({ error: "Unsupported run size" }, 400, NO_STORE);
     }
     return size;
@@ -45,7 +49,7 @@ export function mountRunSizeRoutes(
     const actor = await signedIn(c);
     if (actor instanceof Response) return actor;
     return c.json(
-      { sizes: offeredRunSizes(deps.sizeEnv), default: deploymentRunSize(deps.sizeEnv) },
+      { sizes: offeredRunSizes(sizeEnv), default: deploymentRunSize(sizeEnv) },
       200,
       NO_STORE,
     );
