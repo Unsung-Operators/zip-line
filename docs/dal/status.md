@@ -1,0 +1,37 @@
+# DynamoDB-only status (D1 to D10)
+
+The serverless target is DynamoDB only (free tier): no Postgres or Aurora. A run works on DynamoDB
+only when every Prisma call on its path goes through a store. This note records how far that is on
+`main`. Counts come from `scripts/checks/no-direct-prisma.baseline.json` (non-test files that still
+call Prisma directly); they shrink as areas convert. No secret values appear here.
+
+## Where it stands
+
+- 392 files still call Prisma directly, 15 of them in the testkit.
+- Stores with a DynamoDB implementation already exist for run leases (D1), threads, history and
+  reads (D2), messages (D3 part 1), computers (D5), routines and scratchpad (D6), credits (D7),
+  push registrations and speech spend caps (D9), and message search (D10 part 1).
+- Those stores are plugged in behind flags (`DB_BACKEND=dynamodb` plus per-area `*_MODE=dal`). The
+  default is unchanged: Postgres.
+
+## What blocks a DynamoDB-only run
+
+The run path (webhook or chat message to API, bus, executor, reply) still reads and writes Prisma in:
+
+- D1 runs: 52 files in `packages/adapters/src/runs` (assembly, lifecycle, tools, turn, wakeups).
+- D2/D3 threads and messages: 13 files in `apps/api/src/threads` (send, stop, retry, snapshot,
+  message pages, reactions).
+- D4 accounts, bots, spaces and sessions: `apps/api/src/{bots,spaces,auth,account}`, `packages/auth`,
+  `apps/api/src/routes`, and the space membership checks every request makes. There is no store yet
+  for users, sessions, organizations, spaces, members and bots, so no request can be authenticated on
+  DynamoDB alone.
+- D5, D8, D9: computers (18 files), secrets (15), messaging (13), integrations, MCP, memory.
+
+Until D4 lands, no part of the API works without Postgres, whatever D1 and D2 do. D4 is therefore
+the first area on the critical path, ahead of D1 and D2.
+
+## Lambda configuration
+
+The API and executor functions already get the DynamoDB table name and `DB_BACKEND` is set through
+the stack's environment secret (see `docs/deploy-s1-s4.md`). Once D1 to D4 are converted the secret
+needs no `DATABASE_URL`; until then the serverless stack cannot run without a Postgres.
