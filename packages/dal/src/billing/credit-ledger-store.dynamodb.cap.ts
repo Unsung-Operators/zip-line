@@ -25,7 +25,7 @@ const USER_CAPS = "CreditUserCap";
 const MAX_CAP_MICROS = 10_000_000_000;
 const userCapKey = (userId: string) => ({ pk: systemKey(USER_CAPS, userId), sk: "#" });
 
-export type UserCapRead = { capped: boolean; remaining: number };
+type UserCapRead = { capped: boolean; remaining: number };
 
 export function createUserCaps(
   handle: DynamoHandle,
