@@ -11,6 +11,7 @@ import {
   inboundMemberThreadOwned,
   listActorRoutineRows,
   listApprovalRules,
+  listDueRoutineRows,
   Prisma,
   readRoutineOwner,
   readRoutinePrompt,
@@ -248,4 +249,47 @@ export async function routineById(
     return record ? asRow(record) : null;
   }
   return findRoutineRow(prisma, routine.id);
+}
+
+const encodeDueCursor = (at: Date, id: string) =>
+  Buffer.from(JSON.stringify([at.getTime(), id])).toString("base64url");
+
+function decodeDueCursor(cursor: string): { at: Date; id: string } {
+  const [ms, id] = JSON.parse(Buffer.from(cursor, "base64url").toString()) as [number, string];
+  return { at: new Date(ms), id };
+}
+
+/**
+ * One page of the routines due within `lookahead` of `now`, earliest first, outside paused
+ * Spaces. The cursor is opaque: pass `nextCursor` back for the next page.
+ */
+export async function dueRoutinesPage(
+  prisma: Reader,
+  query: { now: Date; lookahead: number; limit: number; cursor?: string },
+): Promise<{ items: Array<{ id: string; nextRunAt: Date | null }>; nextCursor?: string }> {
+  if (stores.routines) {
+    const page = await stores.routines.listDue({
+      now: query.now,
+      lookahead: query.lookahead,
+      limit: query.limit,
+      excludePausedSpaces: true,
+      ...(query.cursor ? { cursor: query.cursor } : {}),
+    });
+    return {
+      items: page.items.map((routine) => ({ id: routine.id, nextRunAt: routine.nextRunAt })),
+      ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+    };
+  }
+  const rows = await listDueRoutineRows(prisma, {
+    until: new Date(query.now.getTime() + query.lookahead),
+    limit: query.limit,
+    ...(query.cursor ? { after: decodeDueCursor(query.cursor) } : {}),
+  });
+  const last = rows.at(-1);
+  return {
+    items: rows,
+    ...(rows.length === query.limit && last?.nextRunAt
+      ? { nextCursor: encodeDueCursor(last.nextRunAt, last.id) }
+      : {}),
+  };
 }

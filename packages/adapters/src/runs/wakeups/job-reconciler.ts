@@ -10,6 +10,7 @@ import type { PoolClient } from "pg";
 import { reconcileCallRequests } from "../../calls/call-request.js";
 import { scheduleComputerControlExpiry } from "../../computers/screens/computer-control.js";
 import { returnBotMessageOutcome } from "../../messaging/bot-messages.js";
+import { dueRoutinesPage } from "../../routines/routine-stores.js";
 import { returnHelperOutcome } from "../../tasks/background-helpers.js";
 import { messageBlocksText } from "../assembly/run-replies.prompt.js";
 import { findRunRecoveryBlockers } from "../lifecycle/run-recovery.js";
@@ -160,7 +161,7 @@ export function createJobReconciler(
   let lastCompletedAt = Date.now();
   let stuckCursor: Cursor | undefined;
   let runCursor: Cursor | undefined;
-  let routineCursor: Cursor | undefined;
+  let routineCursor: string | undefined;
   let controlCursor: ControlCursor | undefined;
   let controlScanDeadline: Date | undefined;
   // Housekeeping that waits on storage or another service runs beside the scans, never before
@@ -417,14 +418,6 @@ export function createJobReconciler(
         if (stopping) return;
         if (page > 0 && deps.leadership && !(await deps.leadership.tryAcquire())) return;
         controlScanDeadline ??= new Date(now.getTime() + CONTROL_LOOKAHEAD_MS);
-        const routineCursorFilter = routineCursor
-          ? {
-              OR: [
-                { nextRunAt: { gt: routineCursor.at } },
-                { nextRunAt: routineCursor.at, id: { gt: routineCursor.id } },
-              ],
-            }
-          : undefined;
         const controlCursorFilter = controlCursor
           ? controlCursor.at
             ? {
@@ -440,8 +433,8 @@ export function createJobReconciler(
             : { controlLeaseExpiresAt: null, id: { gt: controlCursor.id } }
           : undefined;
         // Annotated because the cursors carried across pages make inference circular.
-        const [routines, controls]: [
-          Array<{ id: string; nextRunAt: Date | null }>,
+        const [routinesPage, controls]: [
+          { items: Array<{ id: string; nextRunAt: Date | null }>; nextCursor?: string },
           Array<{
             id: string;
             controlBotId: string | null;
@@ -450,22 +443,12 @@ export function createJobReconciler(
           }>,
         ] = await Promise.all([
           routinesDone
-            ? []
-            : deps.prisma.routine.findMany({
-                where: {
-                  AND: [
-                    {
-                      active: true,
-                      nextRunAt: { lte: new Date(now.getTime() + ROUTINE_LOOKAHEAD_MS) },
-                      // A paused Space's routines wait, due, until it resumes.
-                      space: { pausedAt: null },
-                    },
-                    ...(routineCursorFilter ? [routineCursorFilter] : []),
-                  ],
-                },
-                orderBy: [{ nextRunAt: "asc" }, { id: "asc" }],
-                take: batchSize,
-                select: { id: true, nextRunAt: true },
+            ? { items: [] }
+            : dueRoutinesPage(deps.prisma, {
+                now,
+                lookahead: ROUTINE_LOOKAHEAD_MS,
+                limit: batchSize,
+                ...(routineCursor ? { cursor: routineCursor } : {}),
               }),
           controlsDone
             ? []
@@ -493,7 +476,7 @@ export function createJobReconciler(
               }),
         ]);
         await publishAll([
-          ...routines.flatMap((routine) =>
+          ...routinesPage.items.flatMap((routine) =>
             routine.nextRunAt
               ? [deps.jobs.enqueue(routineWakeupJob(routine.id, routine.nextRunAt))]
               : [],
@@ -512,11 +495,7 @@ export function createJobReconciler(
           ),
         ]);
 
-        const lastRoutine = routines.at(-1);
-        routineCursor =
-          routines.length === batchSize && lastRoutine?.nextRunAt
-            ? { at: lastRoutine.nextRunAt, id: lastRoutine.id }
-            : undefined;
+        routineCursor = routinesPage.nextCursor;
         const lastControl = controls.at(-1);
         controlCursor =
           controls.length === batchSize && lastControl

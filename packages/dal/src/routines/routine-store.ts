@@ -62,6 +62,16 @@ export type RoutineScope = {
   readonly memberUserId?: string | null;
 };
 
+export type DueQuery = {
+  readonly now: Date;
+  /** Milliseconds past `now` to look; default 0. */
+  readonly lookahead?: number;
+  readonly limit: number;
+  readonly cursor?: string;
+  /** Leave out routines of Spaces an operator has paused; they wait, due, until it resumes. */
+  readonly excludePausedSpaces?: boolean;
+};
+
 export interface RoutineStore {
   get(spaceId: string, id: string): Promise<RoutineRecord | undefined>;
   /** Routines of the scope, oldest first (ties by id). */
@@ -72,11 +82,15 @@ export interface RoutineStore {
   /** Deletes the routine and returns what was deleted; undefined when the Space has none. */
   remove(spaceId: string, id: string): Promise<RoutineRecord | undefined>;
   /**
-   * Active routines whose `nextRunAt` is at or before `now`, across Spaces, earliest first.
-   * Callers run it as the system: it is the one cross-tenant read, for the poller and the
-   * reconciler.
+   * Active routines whose `nextRunAt` is at or before `now + lookahead`, across Spaces, earliest
+   * first (ties by Space and id), one page at a time. Callers run it as the system: it is the one
+   * cross-tenant read, for the poller and the reconciler. `nextCursor` is opaque: pass it back
+   * unchanged for the next page; it is absent once the scan is over. A page holds `limit` routines
+   * unless the scan ended, but a full page may be followed by an empty one.
    */
-  listDue(now: Date, limit: number): Promise<RoutineRecord[]>;
+  listDue(
+    query: DueQuery,
+  ): Promise<{ readonly items: RoutineRecord[]; readonly nextCursor?: string }>;
   /**
    * Moves a routine on from the run it was due for: sets `lastRunAt` and `nextRunAt` only while
    * `nextRunAt` still equals `expectedNextRunAt`. Two schedulers firing the same run, or a retry

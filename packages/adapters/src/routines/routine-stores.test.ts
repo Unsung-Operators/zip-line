@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   approvalRulesOf,
+  dueRoutinesPage,
   inboundRoutineCandidates,
   routineById,
   routineOwnerId,
@@ -198,5 +199,60 @@ describe("inbound routine candidates", () => {
     routines.get.mockResolvedValue(undefined);
     expect(await routineById(prisma, { spaceId: "s1", id: "r1" })).toBeNull();
     expect(routines.get).toHaveBeenCalledWith("s1", "r1");
+  });
+});
+
+describe("dueRoutinesPage", () => {
+  const now = new Date("2026-01-01T00:00:00.000Z");
+
+  it("asks the store for a page outside paused Spaces and passes its cursor on", async () => {
+    const listDue = vi.fn().mockResolvedValue({
+      items: [routine({ id: "r1", nextRunAt: now })],
+      nextCursor: "next",
+    });
+    useRoutineStores({ routines: { listDue } as never });
+    const page = await dueRoutinesPage(prisma, { now, lookahead: 60_000, limit: 2, cursor: "c" });
+    expect(listDue).toHaveBeenCalledWith({
+      now,
+      lookahead: 60_000,
+      limit: 2,
+      cursor: "c",
+      excludePausedSpaces: true,
+    });
+    expect(page).toEqual({ items: [{ id: "r1", nextRunAt: now }], nextCursor: "next" });
+  });
+
+  it("runs the Prisma scan with an opaque cursor when the flag is off", async () => {
+    const rows = [
+      { id: "a", nextRunAt: now },
+      { id: "b", nextRunAt: now },
+    ];
+    const findMany = vi.fn().mockResolvedValueOnce(rows).mockResolvedValueOnce([rows[1]]);
+    const reader = { routine: { findMany } } as never;
+    const first = await dueRoutinesPage(reader, { now, lookahead: 60_000, limit: 2 });
+    expect(first.items).toEqual(rows);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    expect(findMany.mock.calls[0]?.[0]).toMatchObject({
+      where: {
+        AND: [
+          {
+            active: true,
+            nextRunAt: { lte: new Date("2026-01-01T00:01:00.000Z") },
+            space: { pausedAt: null },
+          },
+        ],
+      },
+      take: 2,
+    });
+    const second = await dueRoutinesPage(reader, {
+      now,
+      lookahead: 60_000,
+      limit: 2,
+      cursor: first.nextCursor as string,
+    });
+    expect(second.nextCursor).toBeUndefined();
+    expect(findMany.mock.calls[1]?.[0].where.AND[1]).toEqual({
+      OR: [{ nextRunAt: { gt: now } }, { nextRunAt: now, id: { gt: "b" } }],
+    });
   });
 });

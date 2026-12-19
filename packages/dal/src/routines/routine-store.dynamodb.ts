@@ -103,7 +103,35 @@ function toRecord(item: Item): RoutineRecord {
   };
 }
 
-export function createDynamoRoutineStore(handle: DynamoHandle): RoutineStore {
+/** Which of these Spaces an operator has paused; the routine items do not carry that state. */
+type PausedSpaces = (spaceIds: readonly string[]) => Promise<ReadonlySet<string>>;
+
+const dueKeyOf = (item: Item) => ({
+  pk: item.pk,
+  sk: item.sk,
+  gsi1pk: item.gsi1pk,
+  gsi1sk: item.gsi1sk,
+});
+
+const encodeCursor = (item: Item) =>
+  Buffer.from(JSON.stringify(dueKeyOf(item))).toString("base64url");
+
+function decodeCursor(cursor: string): Record<string, unknown> {
+  try {
+    const key = JSON.parse(Buffer.from(cursor, "base64url").toString()) as Record<string, unknown>;
+    if (key && ["pk", "sk", "gsi1pk", "gsi1sk"].every((name) => typeof key[name] === "string")) {
+      return key;
+    }
+  } catch {
+    // falls through to the error below
+  }
+  throw new Error("Invalid routine due cursor.");
+}
+
+export function createDynamoRoutineStore(
+  handle: DynamoHandle,
+  options: { readonly pausedSpaces?: PausedSpaces } = {},
+): RoutineStore {
   async function read(spaceId: string, id: string): Promise<Item | undefined> {
     const { GetCommand } = await import("@aws-sdk/lib-dynamodb");
     const result = await handle.doc.send(
@@ -213,22 +241,48 @@ export function createDynamoRoutineStore(handle: DynamoHandle): RoutineStore {
       }
     },
 
-    async listDue(now, limit) {
-      if (limit <= 0) return [];
+    async listDue(query) {
+      if (query.limit <= 0) return { items: [] };
+      if (query.excludePausedSpaces && !options.pausedSpaces) {
+        throw new Error("Excluding paused Spaces needs a paused-Space loader on this store.");
+      }
       const { QueryCommand } = await import("@aws-sdk/lib-dynamodb");
-      const page = await handle.doc.send(
-        new QueryCommand({
-          TableName: handle.table,
-          IndexName: "gsi1",
-          KeyConditionExpression: "gsi1pk = :pk AND gsi1sk <= :until",
-          ExpressionAttributeValues: {
-            ":pk": "RoutineDue",
-            ":until": `${String(now.getTime()).padStart(TIME_WIDTH, "0")}#\uffff`,
-          },
-          Limit: limit,
-        }),
-      );
-      return ((page.Items ?? []) as Item[]).map(toRecord);
+      const until = query.now.getTime() + (query.lookahead ?? 0);
+      let start = query.cursor ? decodeCursor(query.cursor) : undefined;
+      const items: Item[] = [];
+      let more = true;
+      // Paused Spaces are filtered after the query, so keep reading until the page is full.
+      while (more && items.length < query.limit) {
+        const want = query.limit - items.length;
+        const page = await handle.doc.send(
+          new QueryCommand({
+            TableName: handle.table,
+            IndexName: "gsi1",
+            KeyConditionExpression: "gsi1pk = :pk AND gsi1sk <= :until",
+            ExpressionAttributeValues: {
+              ":pk": "RoutineDue",
+              ":until": `${String(until).padStart(TIME_WIDTH, "0")}#\uffff`,
+            },
+            Limit: want,
+            ...(start ? { ExclusiveStartKey: start } : {}),
+          }),
+        );
+        let found = (page.Items ?? []) as Item[];
+        if (query.excludePausedSpaces && options.pausedSpaces && found.length > 0) {
+          const spaces = [...new Set(found.map((item) => String(item.spaceId)))];
+          const paused = await options.pausedSpaces(spaces);
+          found = found.filter((item) => !paused.has(String(item.spaceId)));
+        }
+        items.push(...found);
+        start = page.LastEvaluatedKey;
+        more = start !== undefined;
+      }
+      const last = items.at(-1);
+      return {
+        items: items.map(toRecord),
+        // The scan went on past a full page: resume right after its last routine.
+        ...(more && last ? { nextCursor: encodeCursor(last) } : {}),
+      };
     },
 
     async advance(spaceId, id, step) {

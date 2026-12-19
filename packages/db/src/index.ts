@@ -73,6 +73,7 @@ export * from "./runs/expire-stuck-run.js";
 export * from "./runs/lease-signals.js";
 export * from "./runs/other-members-runs.js";
 export * from "./runs/routine-actor.js";
+export * from "./runs/routine-due.js";
 export * from "./runs/routine-inbound.js";
 export * from "./runs/routine-items.js";
 export * from "./runs/routine-lookup.js";

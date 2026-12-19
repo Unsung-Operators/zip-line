@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RoutineStore } from "../routines/routine-store.js";
+import type { DueQuery, RoutineRecord, RoutineStore } from "../routines/routine-store.js";
 
 type Fixture = {
   store: RoutineStore;
@@ -10,11 +10,28 @@ type Fixture = {
   otherSpaceId: string;
   otherBotId: string;
   otherUserId: string;
+  /** Marks a Space as paused by an operator, as the backend knows it. */
+  pauseSpace: (spaceId: string) => Promise<void>;
   cleanup?: () => Promise<void>;
 };
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const at = (iso: string) => new Date(iso);
+
+/** Every page of a due scan, with each page's size. */
+async function scanDue(store: RoutineStore, query: Omit<DueQuery, "cursor">) {
+  const items: RoutineRecord[] = [];
+  const sizes: number[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10_000; page++) {
+    const result = await store.listDue({ ...query, ...(cursor ? { cursor } : {}) });
+    items.push(...result.items);
+    sizes.push(result.items.length);
+    cursor = result.nextCursor;
+    if (!cursor) return { items, sizes };
+  }
+  throw new Error("The due scan never ended.");
+}
 
 /** The behaviour every `RoutineStore` backend must have, including Space isolation. */
 export function describeRoutineContract(
@@ -214,22 +231,132 @@ export function describeRoutineContract(
         });
         const none = await make("none", { active: true });
         const now = at("2001-06-01T00:00:00.000Z");
-        const ids = (await store.listDue(now, 1000)).map((r) => r.id);
+        const ids = (await scanDue(store, { now, limit: 1000 })).items.map((r) => r.id);
         expect(ids.indexOf(early.id)).toBeGreaterThanOrEqual(0);
         expect(ids.indexOf(early.id)).toBeLessThan(ids.indexOf(late.id));
         for (const r of [inactive, future, none]) expect(ids).not.toContain(r.id);
-        expect((await store.listDue(now, 1)).length).toBe(1);
+        expect((await store.listDue({ now, limit: 1 })).items.length).toBe(1);
         // Turning it off or moving it forward takes it out; turning it on brings it in.
         await store.update(spaceId, early.id, { active: false });
         await store.update(spaceId, inactive.id, { active: true });
-        const after = (await store.listDue(now, 1000)).map((r) => r.id);
+        const after = (await scanDue(store, { now, limit: 1000 })).items.map((r) => r.id);
         expect(after).not.toContain(early.id);
         expect(after).toContain(inactive.id);
         await store.update(spaceId, late.id, { nextRunAt: at("2999-06-01T00:00:00.000Z") });
-        expect((await store.listDue(now, 1000)).map((r) => r.id)).not.toContain(late.id);
+        expect((await scanDue(store, { now, limit: 1000 })).items.map((r) => r.id)).not.toContain(
+          late.id,
+        );
         await store.remove(spaceId, inactive.id);
-        expect((await store.listDue(now, 1000)).map((r) => r.id)).not.toContain(inactive.id);
+        expect((await scanDue(store, { now, limit: 1000 })).items.map((r) => r.id)).not.toContain(
+          inactive.id,
+        );
       }));
+
+    it("pages through what is due with an opaque cursor, in order, without repeats", () =>
+      withRoutines(async ({ store, spaceId, botId, userId }) => {
+        const made: string[] = [];
+        for (let i = 0; i < 5; i++) {
+          const r = await store.create({
+            spaceId,
+            botId,
+            userId,
+            name: `page${i}`,
+            prompt: "p",
+            active: true,
+            nextRunAt: at(`2005-01-01T00:00:0${i}.000Z`),
+          });
+          made.push(r.id);
+        }
+        const now = at("2005-01-02T00:00:00.000Z");
+        const { items, sizes } = await scanDue(store, { now, limit: 2 });
+        const ids = items.map((r) => r.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        expect(ids.filter((id) => made.includes(id))).toEqual(made);
+        expect(sizes.every((size) => size <= 2)).toBe(true);
+        // Every page but the last is full.
+        expect(sizes.slice(0, -1).every((size) => size === 2)).toBe(true);
+        const times = items.map((r) => r.nextRunAt?.getTime() ?? 0);
+        expect(times).toEqual([...times].sort((a, b) => a - b));
+        // A scan that fits one page has no cursor.
+        const first = await store.listDue({ now, limit: 100_000 });
+        expect(first.nextCursor).toBeUndefined();
+        await expect(store.listDue({ now, limit: 2, cursor: "not-a-cursor" })).rejects.toThrow();
+      }));
+
+    it("looks ahead of now by the lookahead, inclusive", () =>
+      withRoutines(async ({ store, spaceId, botId, userId }) => {
+        const make = (name: string, nextRunAt: Date) =>
+          store.create({ spaceId, botId, userId, name, prompt: "p", active: true, nextRunAt });
+        const now = at("2006-01-01T00:00:00.000Z");
+        const exactly = await make("edge", new Date(now.getTime() + 60_000));
+        const past = await make("past", new Date(now.getTime() + 59_999));
+        const beyond = await make("beyond", new Date(now.getTime() + 60_001));
+        const ids = async (lookahead?: number) =>
+          (
+            await scanDue(store, {
+              now,
+              limit: 1000,
+              ...(lookahead === undefined ? {} : { lookahead }),
+            })
+          ).items.map((r) => r.id);
+        const without = await ids();
+        for (const r of [exactly, past, beyond]) expect(without).not.toContain(r.id);
+        const within = await ids(60_000);
+        expect(within).toContain(exactly.id);
+        expect(within).toContain(past.id);
+        expect(within).not.toContain(beyond.id);
+      }));
+
+    it("leaves out the routines of paused Spaces when asked, and fills pages past them", () =>
+      withRoutines(
+        async ({
+          store,
+          spaceId,
+          botId,
+          userId,
+          otherSpaceId,
+          otherBotId,
+          otherUserId,
+          pauseSpace,
+        }) => {
+          const mine = [];
+          const theirs = [];
+          for (let i = 0; i < 3; i++) {
+            mine.push(
+              await store.create({
+                spaceId,
+                botId,
+                userId,
+                name: `mine${i}`,
+                prompt: "p",
+                active: true,
+                nextRunAt: at(`2007-01-01T00:00:0${i * 2}.000Z`),
+              }),
+            );
+            theirs.push(
+              await store.create({
+                spaceId: otherSpaceId,
+                botId: otherBotId,
+                userId: otherUserId,
+                name: `theirs${i}`,
+                prompt: "p",
+                active: true,
+                nextRunAt: at(`2007-01-01T00:00:0${i * 2 + 1}.000Z`),
+              }),
+            );
+          }
+          await pauseSpace(otherSpaceId);
+          const now = at("2007-01-02T00:00:00.000Z");
+          const all = (await scanDue(store, { now, limit: 1000 })).items.map((r) => r.id);
+          for (const r of [...mine, ...theirs]) expect(all).toContain(r.id);
+          const scan = await scanDue(store, { now, limit: 2, excludePausedSpaces: true });
+          const ids = scan.items.map((r) => r.id);
+          for (const r of mine) expect(ids).toContain(r.id);
+          for (const r of theirs) expect(ids).not.toContain(r.id);
+          expect(scan.items.some((r) => r.spaceId === otherSpaceId)).toBe(false);
+          expect(scan.sizes.slice(0, -1).every((size) => size === 2)).toBe(true);
+        },
+      ));
 
     it("advances a due routine once; a second firing of the same run loses", () =>
       withRoutines(async ({ store, spaceId, botId, userId }) => {
@@ -267,7 +394,9 @@ export function describeRoutineContract(
         ).resolves.toBe(true);
         expect((await store.get(spaceId, created.id))?.nextRunAt).toBeNull();
         expect(
-          (await store.listDue(at("2002-01-01T00:00:00.000Z"), 1000)).map((r) => r.id),
+          (await scanDue(store, { now: at("2002-01-01T00:00:00.000Z"), limit: 1000 })).items.map(
+            (r) => r.id,
+          ),
         ).not.toContain(created.id);
       }));
   });
