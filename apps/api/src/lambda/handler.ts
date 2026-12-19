@@ -2,6 +2,7 @@ import { loadSecretEnv } from "@rakazo/adapters";
 import { createServiceLogger, SERVICE_NAMES } from "@rakazo/logging";
 import { handle } from "hono/aws-lambda";
 import { createApp } from "../app.js";
+import { createDynamoChatApp, dynamoChatEnabled } from "../chat/dynamo-chat-app.js";
 import { loadEnv } from "../env.js";
 
 type LambdaHandler = ReturnType<typeof handle>;
@@ -14,6 +15,16 @@ async function init(): Promise<LambdaHandler> {
   // DATABASE_URL and the other secrets come from ZIPLINE_ENV_SECRET_ARN before the app reads its env.
   await loadSecretEnv();
   const logger = createServiceLogger({ service: SERVICE_NAMES.api });
+  // With CHAT_STORE_MODE=dal on DynamoDB the API is the chat path alone and never opens PostgreSQL.
+  if (dynamoChatEnabled(process.env)) {
+    // loadEnv insists on a DATABASE_URL that nothing here connects to.
+    const appEnv = loadEnv({ DATABASE_URL: "postgresql://unused.invalid/none", ...process.env });
+    logger.info("api lambda cold start", {
+      "lambda.init_ms": Date.now() - started,
+      mode: "dynamodb-chat",
+    });
+    return handle(await createDynamoChatApp(appEnv));
+  }
   const { app } = await createApp({ ...loadEnv(), logger });
   logger.info("api lambda cold start", { "lambda.init_ms": Date.now() - started });
   return handle(app);

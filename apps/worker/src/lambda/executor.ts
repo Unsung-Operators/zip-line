@@ -27,6 +27,10 @@ export async function handler(
 ): Promise<{
   batchItemFailures: { itemIdentifier: string }[];
 }> {
+  // CHAT_STORE_MODE=dal on DynamoDB: the Prisma-free chat turn, without the worker's startup.
+  if (process.env.CHAT_STORE_MODE === "dal" && process.env.DB_BACKEND === "dynamodb") {
+    return (await import("./chat-executor.js")).chatHandler(event, context);
+  }
   // The worker's startup builds the handlers and hands them over instead of starting its job host.
   // It reads DATABASE_URL and the other secrets, so they are set first. A failed read is retried.
   booted ??= loadSecretEnv()
