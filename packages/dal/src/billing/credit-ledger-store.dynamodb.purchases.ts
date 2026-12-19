@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DynamoHandle } from "../dynamodb/client.js";
 import { DynamoWriteSet } from "../dynamodb/unit-of-work.js";
-import type { Allocation, Item, Lot } from "./credit-ledger-store.dynamodb.js";
+import type { Allocation, Item, Lot } from "./credit-ledger-store.dynamodb.shared.js";
 import {
   ATTEMPTS,
   clean,
@@ -18,7 +18,7 @@ import {
   pointerKey,
   readsKey,
   toLot,
-} from "./credit-ledger-store.dynamodb.js";
+} from "./credit-ledger-store.dynamodb.shared.js";
 import type { CreditLedgerStore } from "./credit-ledger-store.js";
 
 /** The helpers of the DynamoDB ledger store that the purchase sync shares (see that file). */
