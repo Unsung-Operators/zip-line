@@ -1,5 +1,6 @@
 import { dalRoutinesApprovalsEnabled } from "../config.js";
 import { registerStore } from "../registry.js";
+import { createDynamoSpaceStateStore } from "../spaces/space-state-store.dynamodb.js";
 import type { Dal } from "../types.js";
 import { createDynamoApprovalRuleStore } from "./approval-rule-store.dynamodb.js";
 import type { ApprovalRuleStore } from "./approval-rule-store.js";
@@ -22,7 +23,11 @@ registerStore(ROUTINE_STORE, {
   },
   dynamodb: ({ dynamodb }) => {
     if (!dynamodb) throw new Error("RoutineStore on dynamodb needs the DynamoDB handle.");
-    return createDynamoRoutineStore(dynamodb);
+    // The reconciler scan leaves paused Spaces out; the routine index cannot join to them.
+    const spaces = createDynamoSpaceStateStore(dynamodb);
+    return createDynamoRoutineStore(dynamodb, {
+      pausedSpaces: (ids) => spaces.pausedSpaces(ids),
+    });
   },
 });
 
