@@ -94,7 +94,9 @@ function envModelResolver(
     const provider = run.modelProvider ?? bot.modelProvider ?? env.CHAT_MODEL_PROVIDER;
     const id = run.modelId ?? bot.modelId ?? env.CHAT_MODEL_ID;
     if (!provider || !id) {
-      throw new Error("No model: set CHAT_MODEL_PROVIDER and CHAT_MODEL_ID, or pick one on the bot");
+      throw new Error(
+        "No model: set CHAT_MODEL_PROVIDER and CHAT_MODEL_ID, or pick one on the bot",
+      );
     }
     const apiKey = env[`${provider.toUpperCase().replaceAll("-", "_")}_API_KEY`];
     return { provider, id, ...(apiKey ? { apiKey } : {}) };
@@ -216,7 +218,6 @@ export async function runDynamoChatTurn(
   }
 }
 
-
 /**
  * The DynamoDB chat turn wired to the stores `DB_BACKEND=dynamodb` selects. `events` is the same
  * `ThreadEvents` the API sends messages through, so both sides share one event log.
@@ -227,7 +228,8 @@ export async function createDynamoChat(
 ) {
   const env = options.env ?? process.env;
   const dal = await createDalFromEnv({ env });
-  if (dal.backend !== "dynamodb") throw new Error("The DynamoDB chat path needs DB_BACKEND=dynamodb");
+  if (dal.backend !== "dynamodb")
+    throw new Error("The DynamoDB chat path needs DB_BACKEND=dynamodb");
   const leases = dal.store(RUN_LEASE_STORE);
   const runs = dal.store(RUN_RECORD_STORE);
   const messages = dal.store(MESSAGE_STORE);
