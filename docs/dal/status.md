@@ -42,3 +42,7 @@ needs no `DATABASE_URL`; until then the serverless stack cannot run without a Po
   `AUTH_STORE_MODE=dal`.
 - Part 2: spaces and memberships on DynamoDB behind `SPACE_DIRECTORY_MODE=dal` (first-sign-in
   workspace, the space every request opens, its pause flag). Bot, member and invitation writes remain.
+
+## D1 progress
+
+- `RunRecordStore` (`docs/dal/d1-run-records.md`) exists for both backends. No caller uses it yet.
