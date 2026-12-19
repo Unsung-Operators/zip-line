@@ -277,6 +277,10 @@ export * from "./routines/routine-notice.js";
 export * from "./routines/routine-owner-computer.js";
 export {
   approvalRulesOf,
+  createRoutineRow,
+  deleteRoutineRow,
+  findActorRoutine,
+  listActorRoutines,
   type RoutineStores,
   useRoutineStores,
 } from "./routines/routine-stores.js";

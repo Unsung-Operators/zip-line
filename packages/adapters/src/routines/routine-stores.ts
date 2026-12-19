@@ -4,9 +4,11 @@ import type { PrismaClient } from "@rakazo/db";
 import {
   approvalRuleOwner,
   listApprovalRules,
+  Prisma,
   readRoutineOwner,
   readRoutinePrompt,
   readRoutineSchedule,
+  routineActorVisibleWhere,
 } from "@rakazo/db";
 
 /**
@@ -88,4 +90,132 @@ export async function approvalRulesOf(
     ? await stores.approvalRules.list(await approvalRuleOwner(prisma, scope))
     : await listApprovalRules(prisma, scope);
   return rules as unknown as ActionApprovalRule[];
+}
+
+type RoutineRow = Prisma.RoutineGetPayload<object>;
+
+/** A store record in the shape of the Prisma row every caller reads (same fields; JSON columns unknown). */
+const asRow = (record: RoutineRecord) => record as unknown as RoutineRow;
+
+type RoutineActor = { spaceId: string; userId: string };
+
+/**
+ * The routines of `rows` this member may see, as `routineActorVisibleWhere` decides in SQL: a
+ * member's own private ones, shared-chat bots', the member's own, and group-chat ones. With
+ * `activeBotOnly`, also only those whose bot is not archived. Bots and threads are not on the DAL
+ * yet, so they are read from Prisma for the rows at hand.
+ */
+async function visibleTo(
+  prisma: Pick<PrismaClient, "bot" | "thread">,
+  actor: RoutineActor,
+  rows: RoutineRecord[],
+  activeBotOnly: boolean,
+): Promise<RoutineRecord[]> {
+  if (rows.length === 0) return [];
+  const botIds = [...new Set(rows.map((row) => row.botId))];
+  const threadIds = [...new Set(rows.flatMap((row) => (row.threadId ? [row.threadId] : [])))];
+  const [bots, threads] = await Promise.all([
+    prisma.bot.findMany({
+      where: { id: { in: botIds }, spaceId: actor.spaceId },
+      select: { id: true, conversationMode: true, archivedAt: true },
+    }),
+    threadIds.length > 0
+      ? prisma.thread.findMany({
+          where: { id: { in: threadIds } },
+          select: { id: true, groupId: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  const botById = new Map(bots.map((bot) => [bot.id, bot]));
+  const groupOf = new Map(threads.map((thread) => [thread.id, thread.groupId]));
+  return rows.filter((row) => {
+    const bot = botById.get(row.botId);
+    if (!bot || (activeBotOnly && bot.archivedAt !== null)) return false;
+    if (row.memberUserId === actor.userId) return true;
+    if (row.memberUserId !== null) return false;
+    return (
+      bot.conversationMode === "shared" ||
+      row.userId === actor.userId ||
+      (row.threadId !== null && (groupOf.get(row.threadId) ?? null) !== null)
+    );
+  });
+}
+
+type ActorDb = Pick<PrismaClient, "routine" | "bot" | "thread">;
+
+/** One routine in the actor's Space that the actor may see, or null (`activeBotOnly`: and whose bot is not archived). */
+export async function findActorRoutine(
+  prisma: ActorDb,
+  actor: RoutineActor,
+  id: string,
+  options: { activeBotOnly?: boolean } = {},
+): Promise<RoutineRow | null> {
+  const activeBotOnly = options.activeBotOnly ?? false;
+  if (stores.routines) {
+    const record = await stores.routines.get(actor.spaceId, id);
+    if (!record) return null;
+    const [visible] = await visibleTo(prisma, actor, [record], activeBotOnly);
+    return visible ? asRow(visible) : null;
+  }
+  return prisma.routine.findFirst({
+    where: {
+      id,
+      spaceId: actor.spaceId,
+      ...(activeBotOnly ? { bot: { archivedAt: null } } : {}),
+      AND: [routineActorVisibleWhere(actor.userId)],
+    },
+  });
+}
+
+/** The routines of these bots that the actor may see. */
+export async function listActorRoutines(
+  prisma: ActorDb,
+  actor: RoutineActor,
+  botIds: string[],
+): Promise<RoutineRow[]> {
+  const routines = stores.routines;
+  if (routines) {
+    const lists = await Promise.all(
+      botIds.map((botId) => routines.list({ spaceId: actor.spaceId, botId })),
+    );
+    return (await visibleTo(prisma, actor, lists.flat(), false)).map(asRow);
+  }
+  return prisma.routine.findMany({
+    where: {
+      botId: { in: botIds },
+      spaceId: actor.spaceId,
+      AND: [routineActorVisibleWhere(actor.userId)],
+    },
+  });
+}
+
+/** Creates a routine from the columns of a `routines` insert; Prisma's "SQL NULL" marker means none. */
+export async function createRoutineRow(
+  prisma: Pick<PrismaClient, "routine">,
+  data: Prisma.RoutineUncheckedCreateInput,
+): Promise<RoutineRow> {
+  if (!stores.routines) return prisma.routine.create({ data });
+  const { historyControls, watch, watchState, crons, eventFilters, ...rest } = data;
+  const plain = (value: unknown) =>
+    value === undefined || value === Prisma.DbNull || value === Prisma.JsonNull ? null : value;
+  const record = await stores.routines.create({
+    ...(rest as Omit<RoutineRecord, "id" | "createdAt" | "updatedAt">),
+    crons: Array.isArray(crons) ? crons : (crons?.set ?? []),
+    eventFilters: eventFilters ?? {},
+    historyControls: plain(historyControls),
+    watch: plain(watch),
+    watchState: plain(watchState),
+  });
+  return asRow(record);
+}
+
+/** Deletes a routine of the Space; true when there was one. */
+export async function deleteRoutineRow(
+  prisma: Pick<PrismaClient, "routine">,
+  spaceId: string,
+  id: string,
+): Promise<boolean> {
+  if (stores.routines) return (await stores.routines.remove(spaceId, id)) !== undefined;
+  const { count } = await prisma.routine.deleteMany({ where: { id, spaceId } });
+  return count > 0;
 }
