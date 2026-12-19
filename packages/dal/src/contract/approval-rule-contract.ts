@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ApprovalRuleOwner, ApprovalRuleStore } from "../routines/approval-rule-store.js";
-import { ApprovalRuleStricterError } from "../routines/approval-rule-store.js";
+import {
+  ApprovalRuleStricterError,
+  ApprovalRulesConflictError,
+} from "../routines/approval-rule-store.js";
 
 type Fixture = {
   store: ApprovalRuleStore;
@@ -135,6 +138,79 @@ export function describeApprovalRuleContract(
           store.save(space, rule("always_ask", "tool", "web_fetch")),
         ]);
         expect(await store.list(space)).toHaveLength(1);
+      }));
+    it("applies several changes as one unit and reports the new version", () =>
+      withRules(async ({ store, space }) => {
+        const spaceId = space.kind === "space" ? space.spaceId : "";
+        const first = await store.applyRuleChanges(spaceId, space, [
+          { kind: "save", rule: rule("always_allow", "tool", "web_fetch") },
+          { kind: "save", rule: rule("never", "tool", "shell") },
+        ]);
+        expect(first.saved.map((r) => r.matchValue)).toEqual(["web_fetch", "shell"]);
+        expect(await store.version(space)).toBe(first.version);
+        const gone = first.saved[0];
+        const second = await store.applyRuleChanges(
+          spaceId,
+          space,
+          [
+            { kind: "remove", id: gone?.id ?? "" },
+            { kind: "remove", id: "no-such-rule" },
+            { kind: "save", rule: rule("always_ask", "tool", "shell") },
+          ],
+          { expectedVersion: first.version },
+        );
+        expect(second.removed).toBe(1);
+        expect(second.version).not.toBe(first.version);
+        const rules = await store.list(space);
+        expect(rules.map((r) => `${r.matchValue}:${r.effect}`)).toEqual(["shell:always_ask"]);
+        // A failed step leaves everything as it was.
+        await expect(
+          store.applyRuleChanges(spaceId, space, [
+            { kind: "save", rule: rule("always_allow", "tool", "web_fetch") },
+            { kind: "save", rule: rule("always_allow", "tool", "shell"), keepStricter: true },
+          ]),
+        ).rejects.toBeInstanceOf(ApprovalRuleStricterError);
+        expect((await store.list(space)).map((r) => r.matchValue)).toEqual(["shell"]);
+        // A verify that throws leaves them too.
+        await expect(
+          store.applyRuleChanges(
+            spaceId,
+            space,
+            [{ kind: "save", rule: rule("never", "tool", "web_fetch") }],
+            {
+              verify: async () => {
+                throw new Error("copy changed");
+              },
+            },
+          ),
+        ).rejects.toThrow("copy changed");
+        expect(await store.list(space)).toHaveLength(1);
+      }));
+
+    it("conflicts on a stale version, and of two racing writers one wins", () =>
+      withRules(async ({ store, space }) => {
+        const spaceId = space.kind === "space" ? space.spaceId : "";
+        const base = await store.applyRuleChanges(spaceId, space, [
+          { kind: "save", rule: rule("always_allow", "tool", "web_fetch") },
+        ]);
+        const racers = await Promise.allSettled(
+          ["never", "always_ask"].map((effect) =>
+            store.applyRuleChanges(
+              spaceId,
+              space,
+              [{ kind: "save", rule: rule(effect, "tool", `raced_${effect}`) }],
+              { expectedVersion: base.version },
+            ),
+          ),
+        );
+        expect(racers.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        const lost = racers.find((r) => r.status === "rejected");
+        expect((lost as PromiseRejectedResult).reason).toBeInstanceOf(ApprovalRulesConflictError);
+        expect(await store.list(space)).toHaveLength(2);
+        // The version the loser read is stale now.
+        await expect(
+          store.applyRuleChanges(spaceId, space, [], { expectedVersion: base.version }),
+        ).rejects.toBeInstanceOf(ApprovalRulesConflictError);
       }));
   });
 }

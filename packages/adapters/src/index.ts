@@ -276,6 +276,7 @@ export {
 export * from "./routines/routine-notice.js";
 export * from "./routines/routine-owner-computer.js";
 export {
+  approvalRuleEditStore,
   approvalRulesOf,
   createRoutineRow,
   deleteRoutineRow,

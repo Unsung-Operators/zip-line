@@ -53,7 +53,7 @@ import { MessagingDelivery } from "../../messaging/messaging-delivery.js";
 import { TeamChat } from "../../messaging/team-chat/team-chat.js";
 import { ModelTeamChatEngagementJudge } from "../../messaging/team-chat/team-chat-judge.js";
 import { modelCreditUsageLookup } from "../../model-credits/routing.js";
-import { creditLedgerStore } from "../../models/credits/credit-calls.js";
+import { creditLedgerStore, creditRunStore } from "../../models/credits/credit-calls.js";
 import { createModelCreditReconciler } from "../../models/credits/model-credit-reconciler.js";
 import {
   deploymentModelUsageLookup,
@@ -494,6 +494,7 @@ export function createRunReconciler(
       lookup: deploymentModelUsageLookup(),
       lookupForOffering: (offering) => modelCreditUsageLookup(prisma, deps.secretStore, offering),
       ledger: creditLedgerStore,
+      runs: creditRunStore,
     }),
     reconcileStrategicInitiatives: createStrategicInitiativeReconciler({
       prisma,

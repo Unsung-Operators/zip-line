@@ -52,10 +52,8 @@ import {
   Prisma,
   pageChangesScope,
   readEffectiveApprovalRules,
-  removeApprovalRule,
   runAsSystem,
   runAsTenant,
-  saveApprovalRule,
   saveAutoReviewPreference,
   selectVoicePreference,
   vaultChangesScope,
@@ -96,6 +94,7 @@ import {
 } from "../models/model-connect-analytics.js";
 import type { RouterDeps } from "../router.js";
 import { updaterRoutes } from "../updater/updater-routes.js";
+import { removeApprovalRuleEdit, saveApprovalRuleEdit } from "./account-approval-rules.js";
 import type { RouterContext } from "./context.js";
 import { HEARTBEAT, meDto, mergeStreams, withHeartbeats } from "./shared.js";
 
@@ -428,16 +427,18 @@ export function accountRoutes(ctx: RouterContext) {
       }),
       set: authed.approvalRules.set.handler(async ({ context, input }) => {
         const { scope, expectedTarget, ...rule } = input;
-        const saved = await deps.prisma.$transaction((tx) =>
-          saveApprovalRule(tx, context.actor, rule, scope, expectedTarget),
+        const saved = await saveApprovalRuleEdit(
+          deps.prisma,
+          context.actor,
+          rule,
+          scope,
+          expectedTarget,
         );
         await preferencesChanged(context.actor.userId);
         return approvalRuleDto(saved);
       }),
       remove: authed.approvalRules.remove.handler(async ({ context, input }) => {
-        await deps.prisma.$transaction((tx) =>
-          removeApprovalRule(tx, context.actor, input.id, input.scope, input.expectedTarget),
-        );
+        await removeApprovalRuleEdit(deps.prisma, context.actor, input);
         await preferencesChanged(context.actor.userId);
         return { ok: true as const };
       }),
