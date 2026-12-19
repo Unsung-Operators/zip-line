@@ -1,5 +1,11 @@
 import type { ActionApprovalRule } from "@rakazo/core";
-import type { ApprovalRuleStore, RoutineRecord, RoutineStore } from "@rakazo/dal";
+import type {
+  ApprovalRuleStore,
+  BotStore,
+  MainChatStore,
+  RoutineRecord,
+  RoutineStore,
+} from "@rakazo/dal";
 import type { InboundTarget, InboundTrigger, PrismaClient } from "@rakazo/db";
 import {
   approvalRuleOwner,
@@ -23,7 +29,13 @@ import {
  * The routine and approval-rule stores of a deployment that sets `DAL_ROUTINES_APPROVALS`. Unset,
  * every read below runs today's Prisma query unchanged.
  */
-export type RoutineStores = { routines?: RoutineStore; approvalRules?: ApprovalRuleStore };
+export type RoutineStores = {
+  routines?: RoutineStore;
+  approvalRules?: ApprovalRuleStore;
+  /** With `mainChats`, answer whether a thread is a member's own private chat without Prisma. */
+  bots?: BotStore;
+  mainChats?: MainChatStore;
+};
 
 let stores: RoutineStores = {};
 
@@ -208,7 +220,7 @@ export async function inboundRoutineCandidates(
     (row) => row.active && row.userId === target.userId && startsOn(row, trigger),
   );
   const ownChat = rows.some((row) => row.memberUserId !== null)
-    ? await inboundMemberThreadOwned(prisma, target)
+    ? await memberThreadOwned(prisma, target)
     : false;
   return rows
     .filter((row) => row.memberUserId === null || (row.memberUserId === target.userId && ownChat))
@@ -224,6 +236,25 @@ export async function inboundRoutineCandidates(
       memberUserId: row.memberUserId,
       threadMode: row.threadMode,
     }));
+}
+
+/**
+ * Whether the bot is private and this thread is the member's own chat with it: from the bot and
+ * main-chat stores when both are set, else the one Prisma query.
+ */
+async function memberThreadOwned(
+  prisma: Pick<PrismaClient, "bot">,
+  target: InboundTarget,
+): Promise<boolean> {
+  const { bots, mainChats } = stores;
+  if (!bots || !mainChats) return inboundMemberThreadOwned(prisma, target);
+  const bot = await bots.get({ spaceId: target.spaceId, id: target.botId });
+  if (bot?.conversationMode !== "private") return false;
+  const own = await mainChats.find(target.spaceId, {
+    memberBotId: target.botId,
+    memberUserId: target.userId,
+  });
+  return own !== null && own === target.threadId;
 }
 
 function startsOn(row: RoutineRecord, trigger: InboundTrigger): boolean {
