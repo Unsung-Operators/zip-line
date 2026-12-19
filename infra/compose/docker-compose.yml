@@ -554,6 +554,7 @@ services:
       CREDIT_WALLET_MODE:
       CREDIT_LEDGER_MODE:
       AUTH_STORE_MODE:
+      SPACE_DIRECTORY_MODE:
       # Sign-in, sessions, billing and inbound webhooks: API only.
       # Where the ingress forwards to: the inbound listener, never the app port.
       INGRESS_UPSTREAM_URL: http://api:${INGRESS_PORT:-3101}

@@ -148,6 +148,14 @@ export interface AuthEnv {
   logger?: BetterAuthOptions["logger"];
   /** Where the library keeps its rows. Unset keeps the Prisma adapter on PostgreSQL. */
   database?: BetterAuthOptions["database"];
+  /**
+   * Where a user's workspace lives when it is not on PostgreSQL. Set, the first sign-in provisions
+   * it here, and page apps (still PostgreSQL only) are neither revoked nor moved.
+   */
+  workspaces?: {
+    hasWorkspace: (userId: string) => Promise<boolean>;
+    provision: (user: { id: string }) => Promise<void>;
+  };
   onEmailError?: (error: unknown) => void;
   beforeDeleteUser?: (userId: string) => Promise<void>;
   /** Runs once the account is gone. */
@@ -218,7 +226,7 @@ async function allThenThrow(work: readonly (Promise<unknown> | undefined)[]) {
   if (failed) throw failed.reason;
 }
 
-function revokePageApps(prisma: PrismaClient, userId: string) {
+function revokePageAppsOf(prisma: PrismaClient, userId: string) {
   return runAsSystem("revoke page apps with every sign-in", () =>
     prisma.pageApp.deleteMany({ where: { userId } }),
   );
@@ -265,6 +273,9 @@ export function authRateLimitOptions(
 export function createAuth(prisma: PrismaClient, env: AuthEnv) {
   if (env.passwordAuth === false && !env.oidc)
     throw new Error("Password auth requires OIDC when disabled");
+  const pageApps = env.workspaces === undefined;
+  const revokePageApps = (db: PrismaClient, userId: string) =>
+    pageApps ? revokePageAppsOf(db, userId) : Promise.resolve();
   // A failed lookup still sends the email, in the asking browser's language.
   const emailLocaleOf: EmailLocaleOf = async (account, headers) => {
     try {
@@ -881,8 +892,10 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
               });
             }
             // Only admitted sessions provision a workspace; never assign administration.
-            const membership = await prisma.spaceMember.findFirst({ where: { userId: user.id } });
-            if (!membership) {
+            const hasWorkspace = env.workspaces
+              ? await env.workspaces.hasWorkspace(user.id)
+              : Boolean(await prisma.spaceMember.findFirst({ where: { userId: user.id } }));
+            if (!hasWorkspace) {
               if (
                 (!policy.enabled ||
                   (!bypassAllowlist && !emailAllowed(user.email, policy.allowlist))) &&
@@ -893,7 +906,7 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
                   message: "Registration is closed",
                 });
               }
-              await bootstrapUserSpace(prisma, user);
+              await (env.workspaces?.provision(user) ?? bootstrapUserSpace(prisma, user));
             }
           },
           after: async (session, ctx) => {
@@ -941,12 +954,14 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
             const previous = replacedSession(ctx);
             if (previous) {
               await allThenThrow([
-                runAsSystem("move page apps to the replacing sign-in", () =>
-                  prisma.pageApp.updateMany({
-                    where: { sessionId: previous.id },
-                    data: { sessionId: session.id },
-                  }),
-                ),
+                pageApps
+                  ? runAsSystem("move page apps to the replacing sign-in", () =>
+                      prisma.pageApp.updateMany({
+                        where: { sessionId: previous.id },
+                        data: { sessionId: session.id },
+                      }),
+                    )
+                  : undefined,
                 env.afterReplaceSession?.(previous, session),
               ]);
             }
@@ -966,9 +981,11 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
             if (replacedSession(ctx)?.id !== session.id) {
               // A page app ends with the sign-in it was installed through, as a paired computer does.
               await allThenThrow([
-                runAsSystem("end page apps with their sign-in", () =>
-                  prisma.pageApp.deleteMany({ where: { sessionId: session.id } }),
-                ),
+                pageApps
+                  ? runAsSystem("end page apps with their sign-in", () =>
+                      prisma.pageApp.deleteMany({ where: { sessionId: session.id } }),
+                    )
+                  : undefined,
                 env.afterDeleteSession?.(session),
               ]);
             }

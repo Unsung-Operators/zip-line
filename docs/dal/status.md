@@ -40,3 +40,5 @@ needs no `DATABASE_URL`; until then the serverless stack cannot run without a Po
 
 - Part 1 (this note: `docs/dal/d4-accounts.md`): the sign-in library's rows on DynamoDB behind
   `AUTH_STORE_MODE=dal`.
+- Part 2: spaces and memberships on DynamoDB behind `SPACE_DIRECTORY_MODE=dal` (first-sign-in
+  workspace, the space every request opens, its pause flag). Bot, member and invitation writes remain.
