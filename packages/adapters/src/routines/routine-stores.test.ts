@@ -173,6 +173,36 @@ describe("inbound routine candidates", () => {
     expect(await ids()).toEqual(["new", "private", "old"]);
   });
 
+  it("reads the member's own chat from the bot and main-chat stores when both are set", async () => {
+    const bots = { get: vi.fn() };
+    const mainChats = { find: vi.fn() };
+    useRoutineStores({
+      routines: { list } as never,
+      bots: bots as never,
+      mainChats: mainChats as never,
+    });
+    list.mockResolvedValue([
+      row({ id: "shared", webhookEnabled: true, updatedAt: when(1) }),
+      row({ id: "private", webhookEnabled: true, memberUserId: "u1", updatedAt: when(2) }),
+    ]);
+    botFindFirst.mockClear();
+    const ids = async () =>
+      (await inboundRoutineCandidates(db, target, { kind: "webhook" })).map((r) => r.id);
+    bots.get.mockResolvedValue({ conversationMode: "private" });
+    mainChats.find.mockResolvedValue("t1");
+    expect(await ids()).toEqual(["private", "shared"]);
+    expect(bots.get).toHaveBeenCalledWith({ spaceId: "s1", id: "b1" });
+    expect(mainChats.find).toHaveBeenCalledWith("s1", { memberBotId: "b1", memberUserId: "u1" });
+    mainChats.find.mockResolvedValue("another-thread");
+    expect(await ids()).toEqual(["shared"]);
+    mainChats.find.mockResolvedValue("t1");
+    bots.get.mockResolvedValue({ conversationMode: "shared" });
+    expect(await ids()).toEqual(["shared"]);
+    bots.get.mockResolvedValue(null);
+    expect(await ids()).toEqual(["shared"]);
+    expect(botFindFirst).not.toHaveBeenCalled();
+  });
+
   it("matches a chat provider and the email senders a routine accepts", async () => {
     useRoutineStores({ routines: { list } as never });
     list.mockResolvedValue([

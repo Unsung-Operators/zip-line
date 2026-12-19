@@ -82,7 +82,14 @@ export type RoutineUpdateOptions = {
   readonly expect?: Partial<
     Pick<
       RoutineRecord,
-      "updatedAt" | "modelProvider" | "modelId" | "thinkingLevel" | "nextRunAt" | "active"
+      | "updatedAt"
+      | "modelProvider"
+      | "modelId"
+      | "thinkingLevel"
+      | "nextRunAt"
+      | "active"
+      | "userId"
+      | "endsAt"
     >
   >;
   /** Applies only while the routine's bot is not archived. Backends without that join ignore it. */
@@ -95,6 +102,24 @@ export type RoutineUpdateOptions = {
    */
   readonly resetComputerPromptHash?: boolean;
   readonly beforeWrite?: () => Promise<void>;
+};
+
+/**
+ * Runs a routine's deletion must not race with. The routine counts as busy when it has a run in
+ * one of `statuses` or, with `updatedAfter`, any run touched after that time. Runs are not a
+ * routine store concern: Postgres folds the rule into the delete itself (one statement), and a
+ * DynamoDB store asks the `runActivity` loader it was built with, since runs live elsewhere.
+ */
+export type RunActivityGuard = {
+  readonly statuses: readonly string[];
+  readonly updatedAfter?: Date;
+};
+
+export type RoutineRemoveOptions = {
+  /** The delete applies only while these still hold, as for `update`. */
+  readonly expect?: RoutineUpdateOptions["expect"];
+  /** The delete applies only while the routine has no run matching the guard. */
+  readonly noRunActivity?: RunActivityGuard;
 };
 
 export interface RoutineStore {
@@ -114,6 +139,33 @@ export interface RoutineStore {
   ): Promise<RoutineRecord | undefined>;
   /** Deletes the routine and returns what was deleted; undefined when the Space has none. */
   remove(spaceId: string, id: string): Promise<RoutineRecord | undefined>;
+  /**
+   * Deletes the routine and returns what was deleted, only while `options` hold; undefined when
+   * the Space has no such routine or a condition fails (the caller reads again to tell which).
+   * Where a run-activity guard cannot be answered (a DynamoDB store built without the loader),
+   * it throws instead of deleting.
+   */
+  removeIf(
+    spaceId: string,
+    id: string,
+    options: RoutineRemoveOptions,
+  ): Promise<RoutineRecord | undefined>;
+  /**
+   * Active routines whose end date passed or is set but that have no next run (their schedule
+   * ended), across Spaces, earliest end first, at most `limit`. With `quiet`, only those with
+   * no run matching the guard. For the sweep that deletes routines stranded by a crash.
+   * DynamoDB lists them from a sparse index entry written with the item, so a routine that
+   * ended before this existed appears once it is next written.
+   */
+  listEnded(query: {
+    readonly limit: number;
+    readonly quiet?: RunActivityGuard;
+  }): Promise<RoutineRecord[]>;
+  /**
+   * The user's routines, across Spaces, whose account backoff counter is above zero. DynamoDB
+   * reads the user's Spaces through the `spacesOf` loader it was built with.
+   */
+  listBackedOff(userId: string): Promise<RoutineRecord[]>;
   /**
    * Active routines whose `nextRunAt` is at or before `now + lookahead`, across Spaces, earliest
    * first (ties by Space and id), one page at a time. Callers run it as the system: it is the one

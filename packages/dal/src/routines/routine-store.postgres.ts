@@ -3,8 +3,10 @@ import { Prisma as PrismaRuntime, runAsSystem } from "@rakazo/db";
 import type {
   RoutinePatch,
   RoutineRecord,
+  RoutineRemoveOptions,
   RoutineStore,
   RoutineUpdateOptions,
+  RunActivityGuard,
 } from "./routine-store.js";
 
 type Row = NonNullable<Awaited<ReturnType<Db["routine"]["findFirst"]>>>;
@@ -28,6 +30,33 @@ function decodeCursor(cursor: string): { at: Date; id: string } {
     // falls through to the error below
   }
   throw new Error("Invalid routine due cursor.");
+}
+
+/** The fields of a write's `expect`, as where conditions. */
+function expectWhere(expect: RoutineUpdateOptions["expect"]): Prisma.RoutineWhereInput {
+  if (!expect) return {};
+  return {
+    ...(expect.updatedAt === undefined ? {} : { updatedAt: expect.updatedAt }),
+    ...(expect.modelProvider === undefined ? {} : { modelProvider: expect.modelProvider }),
+    ...(expect.modelId === undefined ? {} : { modelId: expect.modelId }),
+    ...(expect.thinkingLevel === undefined ? {} : { thinkingLevel: expect.thinkingLevel }),
+    ...(expect.nextRunAt === undefined ? {} : { nextRunAt: expect.nextRunAt }),
+    ...(expect.active === undefined ? {} : { active: expect.active }),
+    ...(expect.userId === undefined ? {} : { userId: expect.userId }),
+    ...(expect.endsAt === undefined ? {} : { endsAt: expect.endsAt }),
+  };
+}
+
+/** The routine has no run that is in a guarded status or was touched after the guard's time. */
+function quietWhere(guard: RunActivityGuard): Prisma.RoutineWhereInput {
+  const active = { status: { in: [...guard.statuses] } };
+  return {
+    runs: {
+      none: guard.updatedAfter
+        ? { OR: [active, { updatedAt: { gt: guard.updatedAfter } }] }
+        : active,
+    },
+  };
 }
 
 function data(patch: RoutinePatch): Prisma.RoutineUncheckedUpdateManyInput {
@@ -97,16 +126,7 @@ export function createPostgresRoutineStore(
               id,
               spaceId,
               ...(options.requireActiveBot ? { bot: { archivedAt: null } } : {}),
-              ...(expect?.updatedAt === undefined ? {} : { updatedAt: expect.updatedAt }),
-              ...(expect?.modelProvider === undefined
-                ? {}
-                : { modelProvider: expect.modelProvider }),
-              ...(expect?.modelId === undefined ? {} : { modelId: expect.modelId }),
-              ...(expect?.thinkingLevel === undefined
-                ? {}
-                : { thinkingLevel: expect.thinkingLevel }),
-              ...(expect?.nextRunAt === undefined ? {} : { nextRunAt: expect.nextRunAt }),
-              ...(expect?.active === undefined ? {} : { active: expect.active }),
+              ...expectWhere(expect),
             },
             data: data(patch),
           });
@@ -139,6 +159,48 @@ export function createPostgresRoutineStore(
         const { count } = await prisma.routine.deleteMany({ where: { id, spaceId } });
         return count === 0 ? undefined : toRecord(existing);
       });
+    },
+    removeIf(spaceId, id, options: RoutineRemoveOptions) {
+      return system("delete a routine if it still qualifies", async () => {
+        const existing = await prisma.routine.findFirst({ where: { id, spaceId } });
+        if (!existing) return undefined;
+        // One statement: the conditions and the absence of busy runs are checked as it deletes.
+        const { count } = await prisma.routine.deleteMany({
+          where: {
+            id,
+            spaceId,
+            ...expectWhere(options.expect),
+            ...(options.noRunActivity ? quietWhere(options.noRunActivity) : {}),
+          },
+        });
+        return count === 0 ? undefined : toRecord(existing);
+      });
+    },
+    listEnded(query) {
+      return system("list ended routines", async () => {
+        if (query.limit <= 0) return [];
+        const rows = await prisma.routine.findMany({
+          where: {
+            active: true,
+            nextRunAt: null,
+            endsAt: { not: null },
+            ...(query.quiet ? quietWhere(query.quiet) : {}),
+          },
+          orderBy: [{ endsAt: "asc" }, { id: "asc" }],
+          take: query.limit,
+        });
+        return rows.map(toRecord);
+      });
+    },
+    listBackedOff(userId) {
+      return system("list backed-off routines", async () =>
+        (
+          await prisma.routine.findMany({
+            where: { userId, accountFailures: { gt: 0 } },
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          })
+        ).map(toRecord),
+      );
     },
     listDue(query) {
       return system("list due routines", async () => {
