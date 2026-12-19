@@ -31,6 +31,9 @@ export function useCreditStores(next: CreditStores | undefined) {
   useUsageCreditLedger(stores.ledger);
 }
 
+/** The ledger store of this deployment when `CREDIT_LEDGER_MODE=dal`, for the reconciler. */
+export const creditLedgerStore = () => stores.ledger;
+
 type CreditAttribution = {
   callId?: string;
   userId?: string;

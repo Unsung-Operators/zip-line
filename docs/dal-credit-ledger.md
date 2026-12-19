@@ -92,4 +92,26 @@ Flag off by default, so merging changes nothing. `dal` is tried on a non-product
 - **Paid-service tools**: reserve and receipt.
 - **Usage settlement** (`recordUsage`): the usage record stays in its Prisma transaction; the credit entry is read and settled on the ledger **after** that transaction commits, because the ledger may be in another database. A failed settle leaves the entry pending and the usage stored; the reconciler's next `recordUsage` with `reconcile` settles it, as for any call whose settle did not happen.
 - Store additions for this: `getEntryByCall`, `lotOfSource`, `recordReceipt`, `setProviderRequestId`, `setReconciliation` on the ledger, `claimGrantSpent` on the wallet; entries carry `providerRequestId` and `reconciliationState`. A DynamoDB reserve starts the entry `pending` with a `nextReconcileAt` five minutes out, as Postgres does.
-- Not yet on the stores: the reconciler (it still scans Prisma entries, so `DB_BACKEND=dynamodb` has no reconciliation of stuck calls), credit purchase sync, the grant, the per-user spend cap (Postgres only) and the admin CLIs.
+- Not yet on the stores: credit purchase sync, the grant, the per-user spend cap (Postgres only) and the admin CLIs. The reconciler moved in part 4 (below).
+
+## Reconciler (part 4)
+
+`createModelCreditReconciler` takes the ledger store (`ledger`, read on every tick from `credit-calls.ts`, so it follows `CREDIT_LEDGER_MODE=dal` once the API configured the stores). With a store it no longer reads Prisma entries or lots:
+
+- **Expiry sweep:** `listOrganizationsWithDueLots(now, limit)`, then `expire(org, now)`.
+- **Stuck calls:** `listDueReconciliations(now, limit)` returns pending calls whose `nextReconcileAt` has passed, earliest first. `claimReconciliation({ id, revision }, until)` takes one: it counts an attempt, moves the next look to `until`, and is false when the entry changed since it was read (`revision`: `auditRevision` on Postgres, `v` on DynamoDB) or is no longer pending. Two reconcilers never settle the same call.
+- **Result:** `setReconciliation(id, { state: "complete" | "pending" | "needs_review", nextReconcileAt, onlyIfPending: true })`, so a late write cannot undo a call that finished meanwhile. Receipts of a tariff-priced recovery go through `recordReceipt`; settlement still goes through `recordUsage` (which settles on the ledger after its usage transaction).
+- **Balance audit:** the hourly check of the wallet against `billing_audit_events` runs only when `ledger.journalled` (Postgres: triggers journal every change). DynamoDB writes no journal yet; its wallet equals the sum of open lots by construction (see "As built").
+- **Runs:** the reconciler still reads the call's run (to tell a user stop from a deploy) through Prisma until runs have a store that carries cancellation.
+- **Entries gain** `reconciliationAttempts`, `nextReconcileAt` and `revision`.
+
+### DynamoDB layout (no new index, no migration)
+
+The two lists reuse the sparse `gsi1` of the main table, written only while the item belongs on the list:
+
+| Item  | `gsi1pk`              | `gsi1sk`                     | On the list while                                      |
+| ----- | --------------------- | ---------------------------- | ------------------------------------------------------ |
+| Entry | `SYS#CreditReconcile` | `<nextReconcileAtMs>#<id>`   | `reconciliationState = pending` and a next look is set |
+| Lot   | `SYS#CreditLotDue`    | `<expiryRank>#<org>#<lotSk>` | it expires and `availableMicros > 0`                   |
+
+Reserve, `setReconciliation`, `claimReconciliation`, lot creation and every lot update keep them in step. The index is eventually consistent, so `listDueReconciliations` reads each listed call again (consistent) and drops the ones no longer due; `expire` is the consistent read for lots. Entries and lots written before this part are not on the lists; nothing on DynamoDB has run credits yet (the reconciler was what blocked go-live).

@@ -54,6 +54,19 @@ const pointerKey = (source: string) => ({ pk: systemKey(SOURCE, source), sk: "#"
 /** The sort-key rank of an expiry: its epoch milliseconds, zero padded; the maximum for never. */
 export const creditLotRank = (expiresAt: Date | null) =>
   expiresAt ? pad(expiresAt.getTime()) : NEVER;
+/**
+ * Two sparse `gsi1` lists the reconciler reads: pending calls by their next look
+ * (`SYS#CreditReconcile`, `<nextReconcileAtMs>#<id>`) and lots with value left by expiry
+ * (`SYS#CreditLotDue`, `<expiryRank>#<lot sort key>`). Both attributes are removed as soon as
+ * the item leaves the list, so the index only ever holds work that may be due.
+ */
+const RECONCILE_INDEX = "SYS#CreditReconcile";
+const LOT_DUE_INDEX = "SYS#CreditLotDue";
+const reconcileIndex = (nextAt: number, id: string) => ({
+  gsi1pk: RECONCILE_INDEX,
+  gsi1sk: `${pad(nextAt)}#${id}`,
+});
+const lotDueSk = (rank: string, org: string, lotSk: string) => `${rank}#${org}#${lotSk}`;
 const lotSortKey = (expiresAt: number | null, createdAt: number, id: string) =>
   `L#${expiresAt === null ? NEVER : pad(expiresAt)}#${pad(createdAt)}#${id}`;
 
@@ -110,6 +123,10 @@ function toEntry(item: Item): CreditEntry {
     providerRequestId: typeof item.providerRequestId === "string" ? item.providerRequestId : null,
     reconciliationState:
       typeof item.reconciliationState === "string" ? item.reconciliationState : null,
+    reconciliationAttempts: num(item.reconciliationAttempts),
+    nextReconcileAt:
+      typeof item.nextReconcileAt === "number" ? new Date(item.nextReconcileAt) : null,
+    revision: num(item.v),
     createdAt: new Date(num(item.createdAt)),
   };
 }
@@ -228,7 +245,7 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
    */
   async function annotate(
     entryId: string,
-    change: { set: Item; remove?: string[]; when?: "pending" | "no-request-id" },
+    change: { set: Item; remove?: string[]; when?: "pending" | "no-request-id" | "state-pending" },
   ): Promise<void> {
     const parsed = parseEntryId(entryId);
     if (!parsed) return;
@@ -249,6 +266,9 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
     if (change.when === "pending") {
       condition += " AND pending = :yes";
       values[":yes"] = true;
+    } else if (change.when === "state-pending") {
+      condition += " AND reconciliationState = :statePending";
+      values[":statePending"] = "pending";
     } else if (change.when === "no-request-id") {
       condition += " AND attribute_not_exists(providerRequestId)";
     }
@@ -283,11 +303,13 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
   }
 
   function lotUpdate(writes: DynamoWriteSet, org: string, before: Lot, after: Lot) {
+    const listed = after.availableMicros > 0 && after.expiresAt !== null;
     writes.update(
       { pk: ledgerPk(org), sk: before.sk },
       {
-        expression:
-          "SET availableMicros = :a, usedMicros = :u, expiredMicros = :x, expirySk = :es ADD #v :one",
+        expression: `SET availableMicros = :a, usedMicros = :u, expiredMicros = :x, expirySk = :es${
+          listed ? ", gsi1pk = :g1, gsi1sk = :g2" : ""
+        } ADD #v :one${listed ? "" : " REMOVE gsi1pk, gsi1sk"}`,
         condition: "#v = :v",
         names: { "#v": "v" },
         values: {
@@ -297,6 +319,9 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
           ":es": after.expirySk ?? null,
           ":one": 1,
           ":v": before.v,
+          ...(listed
+            ? { ":g1": LOT_DUE_INDEX, ":g2": lotDueSk(pad(after.expiresAt!), org, before.sk) }
+            : {}),
         },
       },
     );
@@ -352,6 +377,8 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
   }
 
   return {
+    journalled: false,
+
     async reserve({ organizationId, amountMicros, callId, attribution, now = new Date() }) {
       checkMicros(amountMicros, "reservation amount");
       if (organizationId.includes("|")) throw new Error("Invalid organization id");
@@ -411,6 +438,7 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
             allocations,
             reconciliationState: "pending",
             nextReconcileAt: createdAt + 5 * 60_000,
+            ...reconcileIndex(createdAt + 5 * 60_000, id),
             createdAt,
             v: 1,
           },
@@ -580,6 +608,9 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
             usedMicros: 0,
             expiredMicros: 0,
             expiresAt: expires ?? undefined,
+            ...(expires === null
+              ? {}
+              : { gsi1pk: LOT_DUE_INDEX, gsi1sk: lotDueSk(pad(expires), organizationId, lotSk) }),
             createdAt,
             v: 1,
           },
@@ -671,16 +702,109 @@ export function createDynamoCreditLedgerStore(handle: DynamoHandle): CreditLedge
     },
 
     async setReconciliation(id, update) {
+      const parsed = parseEntryId(id);
+      if (!parsed) return;
+      const pending = update.state === "pending";
+      const nextAt =
+        update.nextReconcileAt instanceof Date ? update.nextReconcileAt.getTime() : null;
+      // A pending call stays on the reconciler's list at its next look; any other state leaves it.
+      const listed = pending && update.nextReconcileAt !== null;
+      const set: Item = {
+        reconciliationState: update.state,
+        ...(update.providerRequestId ? { providerRequestId: update.providerRequestId } : {}),
+        ...(nextAt === null
+          ? {}
+          : { nextReconcileAt: nextAt, ...(listed ? reconcileIndex(nextAt, id) : {}) }),
+      };
       await annotate(id, {
-        set: {
-          reconciliationState: update.state,
-          ...(update.providerRequestId ? { providerRequestId: update.providerRequestId } : {}),
-          ...(update.nextReconcileAt instanceof Date
-            ? { nextReconcileAt: update.nextReconcileAt.getTime() }
-            : {}),
-        },
-        remove: update.nextReconcileAt === null ? ["nextReconcileAt"] : [],
+        set,
+        remove: [
+          ...(update.nextReconcileAt === null ? ["nextReconcileAt"] : []),
+          ...(!listed ? ["gsi1pk", "gsi1sk"] : []),
+        ],
+        when: update.onlyIfPending ? "state-pending" : undefined,
       });
+    },
+
+    async listOrganizationsWithDueLots(now, limit) {
+      const { QueryCommand } = await import("@aws-sdk/lib-dynamodb");
+      const organizations = new Set<string>();
+      let startKey: Record<string, unknown> | undefined;
+      do {
+        const page = await handle.doc.send(
+          new QueryCommand({
+            TableName: handle.table,
+            IndexName: "gsi1",
+            KeyConditionExpression: "gsi1pk = :pk AND gsi1sk <= :to",
+            ExpressionAttributeValues: { ":pk": LOT_DUE_INDEX, ":to": `${pad(now.getTime())}~` },
+            Limit: limit,
+            ExclusiveStartKey: startKey,
+          }),
+        );
+        for (const item of (page.Items ?? []) as Item[])
+          if (typeof item.organizationId === "string") organizations.add(item.organizationId);
+        startKey = page.LastEvaluatedKey;
+      } while (startKey && organizations.size < limit);
+      return [...organizations].slice(0, limit);
+    },
+
+    async listDueReconciliations(now, limit) {
+      const { QueryCommand } = await import("@aws-sdk/lib-dynamodb");
+      const page = await handle.doc.send(
+        new QueryCommand({
+          TableName: handle.table,
+          IndexName: "gsi1",
+          KeyConditionExpression: "gsi1pk = :pk AND gsi1sk <= :to",
+          ExpressionAttributeValues: { ":pk": RECONCILE_INDEX, ":to": `${pad(now.getTime())}~` },
+          Limit: limit,
+        }),
+      );
+      // The index is eventually consistent: read each call again, and keep the ones still due.
+      const entries: CreditEntry[] = [];
+      for (const listed of (page.Items ?? []) as Item[]) {
+        const parsed = typeof listed.id === "string" ? parseEntryId(listed.id) : null;
+        if (!parsed) continue;
+        const item = await get({ pk: ledgerPk(parsed.org), sk: parsed.sk });
+        const entry = item ? toEntry(item) : null;
+        if (
+          entry?.reconciliationState === "pending" &&
+          entry.nextReconcileAt &&
+          entry.nextReconcileAt.getTime() <= now.getTime()
+        )
+          entries.push(entry);
+      }
+      return entries;
+    },
+
+    async claimReconciliation(entry, until) {
+      const parsed = parseEntryId(entry.id);
+      if (!parsed) return false;
+      const { UpdateCommand } = await import("@aws-sdk/lib-dynamodb");
+      try {
+        await handle.doc.send(
+          new UpdateCommand({
+            TableName: handle.table,
+            Key: { pk: ledgerPk(parsed.org), sk: parsed.sk },
+            UpdateExpression:
+              "SET nextReconcileAt = :until, gsi1pk = :g1, gsi1sk = :g2 ADD reconciliationAttempts :one, #v :one",
+            ConditionExpression:
+              "attribute_exists(pk) AND #v = :v AND reconciliationState = :pending",
+            ExpressionAttributeNames: { "#v": "v" },
+            ExpressionAttributeValues: {
+              ":until": until.getTime(),
+              ":g1": reconcileIndex(until.getTime(), entry.id).gsi1pk,
+              ":g2": reconcileIndex(until.getTime(), entry.id).gsi1sk,
+              ":one": 1,
+              ":v": entry.revision,
+              ":pending": "pending",
+            },
+          }),
+        );
+        return true;
+      } catch (error) {
+        if (named(error, "ConditionalCheckFailedException")) return false;
+        throw error;
+      }
     },
 
     async listEntries(organizationId, options = {}) {

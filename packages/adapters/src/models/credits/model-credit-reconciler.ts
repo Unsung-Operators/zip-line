@@ -1,4 +1,5 @@
 import type { AgentUsage, ModelUsageLookup } from "@rakazo/adapter-kit";
+import type { CreditEntry, CreditLedgerStore } from "@rakazo/dal";
 import type { PrismaClient } from "@rakazo/db";
 import {
   expireModelCredits,
@@ -179,6 +180,26 @@ function fallbackUsage(
   };
 }
 
+/** A call the ledger store lists, in the shape the reconciler reads from a Prisma row. */
+function dueCall(entry: CreditEntry) {
+  const { usage, userId, spaceId, runId, provider, model } = entry.attribution;
+  return {
+    id: entry.id,
+    revision: entry.revision,
+    reconciliationAttempts: entry.reconciliationAttempts,
+    callId: entry.callId,
+    userId: userId ?? null,
+    spaceId: spaceId ?? null,
+    runId: runId ?? null,
+    provider: provider ?? null,
+    model: model ?? null,
+    usage: usage ?? null,
+    providerRequestId: entry.providerRequestId,
+    amountMicros: BigInt(entry.amountMicros),
+    pending: entry.pending,
+  };
+}
+
 // At the journal's millisecond precision, so the stored checkpoint is the one summed to.
 const AUDIT_CHECKPOINT = Prisma.sql`(LOCALTIMESTAMP - interval '1 hour')::timestamp(3)`;
 
@@ -187,6 +208,11 @@ export function createModelCreditReconciler(deps: {
   prisma: PrismaClient;
   lookup?: ModelUsageLookup;
   lookupForOffering?: (offering: ModelCreditOffering) => Promise<ModelUsageLookup | undefined>;
+  /**
+   * The credit ledger store of a deployment with `CREDIT_LEDGER_MODE=dal`: expiry, due calls,
+   * claims and the call's bookkeeping then go through it. Without one, Prisma as before.
+   */
+  ledger?: CreditLedgerStore | (() => CreditLedgerStore | undefined);
   now?: () => Date;
 }) {
   const { prisma, lookup } = deps;
@@ -195,36 +221,53 @@ export function createModelCreditReconciler(deps: {
   return () =>
     runAsSystem("reconcile model usage and credit balances", async () => {
       const now = deps.now?.() ?? new Date();
-      const expiring = await prisma.modelCreditLot.findMany({
-        where: { expiresAt: { lte: now }, availableMicros: { gt: 0n } },
-        select: { organizationId: true },
-        take: 25,
-      });
-      for (const organizationId of new Set(expiring.map((lot) => lot.organizationId)))
-        await expireModelCredits(prisma, organizationId, now);
-      const calls = await prisma.modelCreditEntry.findMany({
-        where: {
-          reconciliationState: "pending",
-          nextReconcileAt: { lte: now },
-          callId: { not: null },
-        },
-        orderBy: [{ nextReconcileAt: "asc" }, { id: "asc" }],
-        take: 5,
-      });
+      // Read per tick: the API configures the credit stores after the runtime is assembled.
+      const ledger = typeof deps.ledger === "function" ? deps.ledger() : deps.ledger;
+      const expiring = ledger
+        ? await ledger.listOrganizationsWithDueLots(now, 25)
+        : [
+            ...new Set(
+              (
+                await prisma.modelCreditLot.findMany({
+                  where: { expiresAt: { lte: now }, availableMicros: { gt: 0n } },
+                  select: { organizationId: true },
+                  take: 25,
+                })
+              ).map((lot) => lot.organizationId),
+            ),
+          ];
+      for (const organizationId of expiring)
+        if (ledger) await ledger.expire(organizationId, now);
+        else await expireModelCredits(prisma, organizationId, now);
+      const calls = ledger
+        ? (await ledger.listDueReconciliations(now, 5)).map(dueCall)
+        : (
+            await prisma.modelCreditEntry.findMany({
+              where: {
+                reconciliationState: "pending",
+                nextReconcileAt: { lte: now },
+                callId: { not: null },
+              },
+              orderBy: [{ nextReconcileAt: "asc" }, { id: "asc" }],
+              take: 5,
+            })
+          ).map((row) => ({ ...row, revision: row.auditRevision }));
       await Promise.all(
         calls.map(async (call) => {
-          const claimed = await prisma.modelCreditEntry.updateMany({
-            where: {
-              id: call.id,
-              auditRevision: call.auditRevision,
-              reconciliationState: "pending",
-            },
-            data: {
-              nextReconcileAt: new Date(now.getTime() + 120_000),
-              reconciliationAttempts: { increment: 1 },
-            },
-          });
-          if (!claimed.count) return;
+          const until = new Date(now.getTime() + 120_000);
+          const claimed = ledger
+            ? await ledger.claimReconciliation(call, until)
+            : (
+                await prisma.modelCreditEntry.updateMany({
+                  where: {
+                    id: call.id,
+                    auditRevision: call.revision,
+                    reconciliationState: "pending",
+                  },
+                  data: { nextReconcileAt: until, reconciliationAttempts: { increment: 1 } },
+                })
+              ).count > 0;
+          if (!claimed) return;
           let complete = false;
           let canLookUp = false;
           // Why this attempt could not settle the hold, for whoever reviews it.
@@ -323,7 +366,10 @@ export function createModelCreditReconciler(deps: {
               usage.costUsd != null &&
               (call.pending || reconciled || hasFinalModelCost(usage))
             ) {
-              if (tariff && reconciled) await recordModelCreditReceipt(prisma, call.id, usage);
+              if (tariff && reconciled) {
+                if (ledger) await ledger.recordReceipt(call.id, usage, usage.providerRequestId);
+                else await recordModelCreditReceipt(prisma, call.id, usage);
+              }
               await recordUsage(
                 prisma,
                 {
@@ -356,19 +402,24 @@ export function createModelCreditReconciler(deps: {
             });
           }
           const needsReview = !complete && !running && lastAttempt;
-          await prisma.modelCreditEntry.updateMany({
-            where: { id: call.id, reconciliationState: "pending" },
-            data: {
-              reconciliationState: complete ? "complete" : needsReview ? "needs_review" : "pending",
-              nextReconcileAt:
-                complete || needsReview
-                  ? null
-                  : new Date(
-                      now.getTime() +
-                        Math.min(3_600_000, 30_000 * 2 ** call.reconciliationAttempts),
-                    ),
-            },
-          });
+          const state = complete ? "complete" : needsReview ? "needs_review" : "pending";
+          const nextReconcileAt =
+            complete || needsReview
+              ? null
+              : new Date(
+                  now.getTime() + Math.min(3_600_000, 30_000 * 2 ** call.reconciliationAttempts),
+                );
+          if (ledger)
+            await ledger.setReconciliation(call.id, {
+              state,
+              nextReconcileAt,
+              onlyIfPending: true,
+            });
+          else
+            await prisma.modelCreditEntry.updateMany({
+              where: { id: call.id, reconciliationState: "pending" },
+              data: { reconciliationState: state, nextReconcileAt },
+            });
           if (needsReview)
             getLogger().error("Model credit hold requires review", {
               callId: call.callId,
@@ -382,6 +433,9 @@ export function createModelCreditReconciler(deps: {
             });
         }),
       );
+      // The hourly journal check reads `billing_audit_events`, which only Postgres keeps; a
+      // backend without a journal holds its balance equal to its open lots by construction.
+      if (ledger && !ledger.journalled) return;
       // Hourly journal verification, paginated separately from frequent call recovery.
       if (!balanceCursor && now.getTime() < nextBalanceAuditAt) return;
       const accounts = await prisma.modelCreditAccount.findMany({

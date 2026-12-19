@@ -610,5 +610,133 @@ export function describeCreditLedgerContract(
         expect(await store.lotOfSource(org, `grant:none-${org}`)).toBeNull();
         expect(await store.lotOfSource(other, `grant:${org}`)).toBeNull();
       }));
+    it("lists and claims the calls the reconciler is due to look at", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 1_000,
+          expiresAt: null,
+        });
+        const callId = `call-${org}`;
+        const { reservationId } = await store.reserve({
+          organizationId: org,
+          amountMicros: 100,
+          callId,
+        });
+        const mine = async (at: Date) =>
+          (await store.listDueReconciliations(at, 1_000)).filter(
+            (entry) => entry.organizationId === org,
+          );
+        // A new reservation is looked at after five minutes, not before.
+        expect(await mine(new Date())).toEqual([]);
+        const due = new Date(Date.now() + 6 * 60_000);
+        const [entry] = await mine(due);
+        expect(entry).toMatchObject({
+          id: reservationId,
+          callId,
+          reconciliationState: "pending",
+          reconciliationAttempts: 0,
+        });
+        expect(entry!.nextReconcileAt!.getTime()).toBeGreaterThan(Date.now());
+
+        // One claim wins; a stale revision loses and the call leaves the list until its next look.
+        const until = new Date(due.getTime() + 120_000);
+        expect(await store.claimReconciliation(entry!, until)).toBe(true);
+        expect(await store.claimReconciliation(entry!, until)).toBe(false);
+        expect(await mine(due)).toEqual([]);
+        const [again] = await mine(new Date(until.getTime() + 1));
+        expect(again).toMatchObject({ id: reservationId, reconciliationAttempts: 1 });
+        expect(again!.nextReconcileAt!.getTime()).toBe(until.getTime());
+
+        // Review is final: the call is neither listed nor claimed, and a late write cannot undo it.
+        await store.setReconciliation(reservationId, {
+          state: "needs_review",
+          nextReconcileAt: null,
+        });
+        await store.setReconciliation(reservationId, {
+          state: "complete",
+          nextReconcileAt: null,
+          onlyIfPending: true,
+        });
+        expect((await store.getEntry(reservationId))?.reconciliationState).toBe("needs_review");
+        expect(await mine(new Date(until.getTime() + 3_600_000))).toEqual([]);
+        expect(await store.claimReconciliation(again!, until)).toBe(false);
+        // Bookkeeping never touches the money.
+        expect(await f.balance(org)).toBe(900);
+        await expectInvariant(f, org);
+      }));
+
+    it("keeps a call listed when its next look moves, and drops it once complete", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 1_000,
+          expiresAt: null,
+        });
+        const { reservationId } = await store.reserve({
+          organizationId: org,
+          amountMicros: 100,
+          callId: `call-${org}`,
+        });
+        const soon = new Date(Date.now() + 1_000);
+        await store.setReconciliation(reservationId, { state: "pending", nextReconcileAt: soon });
+        const at = new Date(soon.getTime() + 1);
+        const listed = (await store.listDueReconciliations(at, 1_000)).filter(
+          (entry) => entry.organizationId === org,
+        );
+        expect(listed.map((entry) => entry.id)).toEqual([reservationId]);
+        await store.setReconciliation(reservationId, { state: "complete", nextReconcileAt: null });
+        const after = (await store.listDueReconciliations(at, 1_000)).filter(
+          (entry) => entry.organizationId === org,
+        );
+        expect(after).toEqual([]);
+      }));
+
+    it("lists organizations with a lot past its expiry until it is expired or spent", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const now = Date.now();
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:soon`,
+          amountMicros: 100,
+          expiresAt: new Date(now + HOUR),
+        });
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}:never`,
+          amountMicros: 100,
+          expiresAt: null,
+        });
+        const listed = async (at: Date) =>
+          (await store.listOrganizationsWithDueLots(at, 1_000)).includes(org);
+        expect(await listed(new Date(now))).toBe(false);
+        const later = new Date(now + 2 * HOUR);
+        expect(await listed(later)).toBe(true);
+        await store.expire(org, later);
+        expect(await listed(later)).toBe(false);
+        expect(await f.balance(org)).toBe(100);
+        await expectInvariant(f, org);
+      }));
+
+    it("stops listing a lot once a call spends all of it", () =>
+      withFixture(async (f) => {
+        const { store, org } = f;
+        const now = Date.now();
+        await store.addLot({
+          organizationId: org,
+          source: `grant:${org}`,
+          amountMicros: 100,
+          expiresAt: new Date(now + HOUR),
+        });
+        await store.reserve({ organizationId: org, amountMicros: 100, callId: `call-${org}` });
+        expect(
+          (await store.listOrganizationsWithDueLots(new Date(now + 2 * HOUR), 1_000)).includes(org),
+        ).toBe(false);
+      }));
   });
 }
