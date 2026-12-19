@@ -31,7 +31,6 @@ import {
   createThreadMessageInTransaction,
   isPrivateBot,
   JsonColumnMismatchError,
-  listApprovalRules,
   PRIVATE_CHAT_COMPUTER_OFF,
   parseComputerMode,
   reportJsonColumnOnce,
@@ -61,6 +60,7 @@ import { endWatchPastItsEnd } from "./routine-end.js";
 import type { RoutineMcpEventBatch, RoutineMcpEvents } from "./routine-mcp-watch.js";
 import { checkRoutineMcpWatch, storedMcpWatchState } from "./routine-mcp-watch.js";
 import { checkRestockPage, compareRestockObservation } from "./routine-restock-watch.js";
+import { approvalRulesOf } from "./routine-stores.js";
 import { storedRoutineFilter } from "./routine-triggers.js";
 import {
   ROUTINE_WATCH_NOTE_START,
@@ -602,7 +602,7 @@ async function readTool(
       ctx.connectedConnections?.map((row) => row.externalId),
     ),
     readOnly: declaredRead(resolved.tool),
-    rules: (await listApprovalRules(deps.prisma, {
+    rules: (await approvalRulesOf(deps.prisma, {
       userId: routine.userId,
       spaceId: routine.spaceId,
     })) as ActionApprovalRule[],

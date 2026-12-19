@@ -66,6 +66,7 @@ import {
   stripeBillingConfigFromEnv,
   UserDevices,
   unwrapObjectAgentHomeStore,
+  useRoutineStores,
   verifyModelServesAgents,
   withHostComputerScreen,
 } from "@rakazo/adapters";
@@ -353,6 +354,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const dalModule = await import("@rakazo/dal");
   const dal = await dalModule.createDalFromEnv({ db: prisma });
   configureCreditStores(dal, dalModule);
+  // DAL_ROUTINES_APPROVALS puts the routine and approval-rule reads on the stores of DB_BACKEND.
+  useRoutineStores(dalModule.routineStoresFor(dal));
   // Memory documents live on the configured backend; Postgres runs today's queries unchanged.
   const memory = new MarkdownMemoryStore(prisma, dal.store(dalModule.MEMORY_DOCUMENT_STORE));
   const { messaging, installations: messagingInstallations } = messagingOverride

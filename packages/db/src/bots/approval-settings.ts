@@ -113,6 +113,20 @@ export function readEffectiveApprovalRules(prisma: PrismaClient, actor: Scope) {
   );
 }
 
+/**
+ * Whose rules apply to this member in the Space: the account's copy, or the Space's override. The
+ * ApprovalRuleStore reads by owner, so callers on the DAL resolve it here first.
+ */
+export async function approvalRuleOwner(
+  prisma: ConfirmationsClient,
+  scope: Scope,
+  requested?: SettingsScope,
+) {
+  return (await confirmationsTarget(prisma, scope, requested)) === "account"
+    ? ({ kind: "account", userId: scope.userId } as const)
+    : ({ kind: "space", spaceId: scope.spaceId, userId: scope.userId } as const);
+}
+
 export async function listApprovalRules(
   prisma: ConfirmationsClient,
   scope: Scope,

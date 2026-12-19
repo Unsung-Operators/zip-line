@@ -1,6 +1,7 @@
 import type { UsageBreakdown } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { readRoutineRunHealth, readUsageBreakdown, usageWindowStart } from "@rakazo/db";
+import { routineOwnerId } from "../routines/routine-stores.js";
 import type { RunSource } from "../runs/assembly/run-context.js";
 import type { FleetRun } from "../tools/fleet-tools.js";
 import { resolveBot } from "../tools/fleet-tools.js";
@@ -46,7 +47,7 @@ export function readUsageRefusal(
 export async function isOwnUsageChat(
   prisma: PrismaClient,
   ctx: {
-    run: { userId: string; trigger: string; routineId: string | null };
+    run: { userId: string; spaceId?: string; trigger: string; routineId: string | null };
     bot: { userId: string };
     thread: { groupId: string | null; memberUserId: string | null };
   },
@@ -60,11 +61,8 @@ export async function isOwnUsageChat(
     return false;
   if (run.trigger !== "routine") return true;
   if (!run.routineId) return false;
-  const routine = await prisma.routine.findUnique({
-    where: { id: run.routineId },
-    select: { userId: true },
-  });
-  return routine?.userId === run.userId;
+  const ownerId = await routineOwnerId(prisma, { id: run.routineId, spaceId: run.spaceId });
+  return ownerId === run.userId;
 }
 
 /**
