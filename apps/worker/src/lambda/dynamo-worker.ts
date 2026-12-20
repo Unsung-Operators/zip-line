@@ -43,7 +43,9 @@ export function workOf(record: SqsRecord): Work {
   const body = JSON.parse(record.body) as { payload?: { name?: unknown; payload?: unknown } };
   const job = body.payload;
   const name = str(job?.name);
-  const payload = (job?.payload ?? {}) as Record<string, unknown>;
+  const inner = job?.payload;
+  const payload: Record<string, unknown> =
+    typeof inner === "object" && inner !== null ? { ...inner } : {};
   if (name === "run.continue") {
     const [spaceId, runId] = [str(payload.spaceId), str(payload.runId)];
     return spaceId && runId
