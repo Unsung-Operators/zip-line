@@ -67,7 +67,24 @@ type DynamoThreadEventsDeps = {
   readonly leases: RunLeaseStore;
 };
 
-export function createDynamoThreadEvents(deps: DynamoThreadEventsDeps): ThreadEvents {
+type SendInput = Omit<Parameters<ThreadEvents["sendUserMessage"]>[0], "trigger"> & {
+  trigger: string;
+  /** The routine the run belongs to; it counts as busy while the run is not finished. */
+  routineId?: string;
+};
+
+/** What a routine firing sends: a message that starts a run owned by the routine. */
+export type RoutineMessageInput = Omit<
+  Parameters<ThreadEvents["sendUserMessage"]>[0],
+  "trigger" | "claim" | "crossSpaceSenderBotId" | "linkMessageToRun"
+> & { routineId: string };
+
+export type DynamoThreadEvents = ThreadEvents & {
+  /** Sends a routine's prompt (trigger `routine`) and starts its run, idempotent per `clientNonce`. */
+  sendRoutineMessage: (input: RoutineMessageInput) => ReturnType<ThreadEvents["sendUserMessage"]>;
+};
+
+export function createDynamoThreadEvents(deps: DynamoThreadEventsDeps): DynamoThreadEvents {
   const { handle, messages, runs, leases } = deps;
   const threadKey = (spaceId: string, threadId: string) => ({
     pk: tenantKey(spaceId, "Thread", threadId),
@@ -237,7 +254,7 @@ export function createDynamoThreadEvents(deps: DynamoThreadEventsDeps): ThreadEv
     return (page.Items ?? []).map(toEvent);
   }
 
-  const sendUserMessage: ThreadEvents["sendUserMessage"] = async (input) => {
+  const send = async (input: SendInput): ReturnType<ThreadEvents["sendUserMessage"]> => {
     if (input.claim) throw new DynamoChatUnsupportedError("A send claim");
     if (input.crossSpaceSenderBotId) throw new DynamoChatUnsupportedError("A cross-space send");
     if (input.linkMessageToRun)
@@ -327,6 +344,7 @@ export function createDynamoThreadEvents(deps: DynamoThreadEventsDeps): ThreadEv
           taskId,
           userId: input.userId,
           trigger: input.trigger,
+          ...(input.routineId ? { routineId: input.routineId } : {}),
           clientNonce: sourceNonce,
           sourceMessageId: message.id,
           ...(input.runSize ? { runSize: input.runSize } : {}),
@@ -357,6 +375,8 @@ export function createDynamoThreadEvents(deps: DynamoThreadEventsDeps): ThreadEv
     }
     return { messageId: message.id, seq: message.seq, taskId, runId };
   };
+
+  const sendUserMessage: ThreadEvents["sendUserMessage"] = (input) => send(input);
 
   const finalizeRun: ThreadEvents["finalizeRun"] = async (input: FinalizeRunInput) => {
     const ref = { spaceId: input.spaceId, runId: input.runId };
@@ -513,5 +533,6 @@ export function createDynamoThreadEvents(deps: DynamoThreadEventsDeps): ThreadEv
     draftRecordingsOfLease: async () => [],
     releaseUserControl: async () => false,
     pauseRunForTakeover: unsupported("A takeover pause"),
-  } as ThreadEvents;
+    sendRoutineMessage: (input) => send({ ...input, trigger: "routine" }),
+  } as DynamoThreadEvents;
 }

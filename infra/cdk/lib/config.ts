@@ -24,6 +24,8 @@ export interface ZiplineConfig {
   dbPoolMax: number;
   /** `dynamodb` (ZIPLINE_CHAT_STORE) runs the API and executors on the DynamoDB chat path with no PostgreSQL; default `postgres` changes nothing. */
   chatStore: "postgres" | "dynamodb";
+  /** `dynamodb` (ZIPLINE_WORKER) deploys the real `-worker` Lambda (routines, wakeups, reconciler) on the table; needs ZIPLINE_CHAT_STORE=dynamodb. Default `placeholder`. */
+  workerMode: "placeholder" | "dynamodb";
   /** S4 settings passed to the executors when set: ZIPLINE_RUN_CONTINUE_AT, ZIPLINE_RUN_AUTO_UPSIZE, ZIPLINE_RUN_SIZE_WORK. */
   continuation: Record<string, string>;
 }
@@ -61,6 +63,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ZiplineConfig 
       .filter(Boolean),
     ...readRunSizes(env),
     chatStore: readChatStore(env.ZIPLINE_CHAT_STORE),
+    workerMode: readWorkerMode(env),
     envSecretArn: readSecretArn(env.ZIPLINE_ENV_SECRET_ARN),
     dbPoolMax: readPoolMax(env.ZIPLINE_DB_POOL_MAX),
     continuation: readContinuation(env),
@@ -111,6 +114,15 @@ function readChatStore(value: string | undefined): "postgres" | "dynamodb" {
   if (store !== "postgres" && store !== "dynamodb")
     throw new Error(`ZIPLINE_CHAT_STORE must be postgres or dynamodb: ${value}`);
   return store;
+}
+
+function readWorkerMode(env: NodeJS.ProcessEnv): "placeholder" | "dynamodb" {
+  const mode = env.ZIPLINE_WORKER?.trim().toLowerCase() || "placeholder";
+  if (mode !== "placeholder" && mode !== "dynamodb")
+    throw new Error(`ZIPLINE_WORKER must be placeholder or dynamodb: ${env.ZIPLINE_WORKER}`);
+  if (mode === "dynamodb" && readChatStore(env.ZIPLINE_CHAT_STORE) !== "dynamodb")
+    throw new Error("ZIPLINE_WORKER=dynamodb needs ZIPLINE_CHAT_STORE=dynamodb");
+  return mode;
 }
 
 function readSecretArn(value: string | undefined): string {

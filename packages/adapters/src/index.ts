@@ -306,6 +306,7 @@ export * from "./runs/assembly/current-time.prompt.js";
 export * from "./runs/assembly/run-runtime.js";
 export { createRunTrustLoaders } from "./runs/assembly/run-trust.js";
 export { createDynamoChat } from "./runs/dynamo-chat/dynamo-chat-turn.js";
+export { createDynamoWorker } from "./runs/dynamo-worker/dynamo-worker.js";
 export * from "./runs/executor/executor.js";
 export * from "./runs/labs-env.js";
 export * from "./runs/lambda/lambda-run-starter.js";

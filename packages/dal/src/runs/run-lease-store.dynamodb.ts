@@ -8,9 +8,15 @@ import type { RunLeaseStatus, RunLeaseStore, RunRef } from "./run-lease-store.js
  * `leaseOwner`, `fence` (counts claims), `leaseExpiresAt` and `wakeAt` (epoch ms), `v`. Every
  * operation is one UpdateItem whose condition is the whole protocol, so a double claim is
  * impossible. The "runs due" scan the pollers do today becomes the event-driven wakeups
- * (epic B-series); a `gsi1` entry (`gsi1pk = SYS#RunDue`, `gsi1sk = <wakeAt>`) is kept only while
- * the run is queued, for the recovery sweeper.
+ * (epic B-series). A `gsi1` entry serves the recovery sweeper (`run-sweeper.dynamodb.ts`): while the
+ * run is queued it is `SYS#RunDue` / `<wakeAt>`, while leased or running `SYS#RunLeased` /
+ * `<leaseExpiresAt>`, and a finished or cancelled run has none.
  */
+export const RUN_DUE_INDEX = "SYS#RunDue";
+export const RUN_LEASED_INDEX = "SYS#RunLeased";
+/** Index sort keys are epoch milliseconds, zero padded so they sort as text. */
+export const runIndexTime = (epochMs: number) => String(epochMs).padStart(15, "0");
+
 const NAMES: Record<string, string> = {
   "#s": "status",
   "#o": "leaseOwner",
@@ -101,8 +107,8 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
         status: "queued",
         fence: 0,
         ...(run.wakeAt ? { wakeAt: run.wakeAt.getTime() } : {}),
-        gsi1pk: "SYS#RunDue",
-        gsi1sk: String(run.wakeAt?.getTime() ?? 0).padStart(15, "0"),
+        gsi1pk: RUN_DUE_INDEX,
+        gsi1sk: runIndexTime(run.wakeAt?.getTime() ?? 0),
       });
       const plain = async () => {
         await handle.doc.send(
@@ -193,7 +199,7 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
       const at = now.getTime();
       const item = await update(
         ref,
-        "ADD #f :one, #v :one SET #s = :leased, #o = :worker, #e = :expires REMOVE #w, #g1, #g2, #er",
+        "ADD #f :one, #v :one SET #s = :leased, #o = :worker, #e = :expires, #g1 = :leasedIndex, #g2 = :expiresKey REMOVE #w, #er",
         "(#s = :queued AND (attribute_not_exists(#w) OR #w <= :now)) OR (#s IN (:leased, :running) AND #e <= :now)",
         {
           ":leased": "leased",
@@ -202,6 +208,8 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
           ":worker": workerId,
           ":now": at,
           ":expires": at + leaseMs,
+          ":leasedIndex": RUN_LEASED_INDEX,
+          ":expiresKey": runIndexTime(at + leaseMs),
         },
       );
       return item ? { fence: Number(item.fence) } : undefined;
@@ -218,7 +226,7 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
       const at = holder.now.getTime();
       const item = await update(
         ref,
-        "ADD #v :one SET #e = :expires",
+        "ADD #v :one SET #e = :expires, #g2 = :expiresKey",
         `${holds} AND #s IN (:leased, :running) AND #e > :now`,
         {
           ...holderValues(holder),
@@ -226,6 +234,7 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
           ":running": "running",
           ":now": at,
           ":expires": at + holder.leaseMs,
+          ":expiresKey": runIndexTime(at + holder.leaseMs),
         },
       );
       return item !== undefined;
@@ -237,7 +246,7 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
         ref,
         requeue
           ? `ADD #v :one SET #s = :status, #g1 = :due, #g2 = :dueAt${wakeAt === undefined ? "" : ", #w = :wakeAt"} REMOVE #o, #e${wakeAt === undefined ? ", #w" : ""}`
-          : "ADD #v :one SET #s = :status REMOVE #o, #e, #w",
+          : "ADD #v :one SET #s = :status REMOVE #o, #e, #w, #g1, #g2",
         `${holds} AND #s IN (:leased, :running)`,
         {
           ...holderValues(holder),
@@ -246,8 +255,8 @@ export function createDynamoRunLeaseStore(handle: DynamoHandle): RunLeaseStore {
           ":status": outcome.status,
           ...(requeue
             ? {
-                ":due": "SYS#RunDue",
-                ":dueAt": String(wakeAt ?? 0).padStart(15, "0"),
+                ":due": RUN_DUE_INDEX,
+                ":dueAt": runIndexTime(wakeAt ?? 0),
                 ...(wakeAt === undefined ? {} : { ":wakeAt": wakeAt }),
               }
             : {}),

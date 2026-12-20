@@ -52,3 +52,8 @@ needs no `DATABASE_URL`; until then the serverless stack cannot run without a Po
   a DynamoDB-only chat API (sign-in, bots, send, read, poll events) and `ZIPLINE_CHAT_STORE=dynamodb`
   in the CDK stack. A bot that is told "hello" can answer with no PostgreSQL. Everything else in the
   product (tools, routines, steering, notifications, the rest of the API) is still Prisma.
+
+## Worker
+
+- `ZIPLINE_WORKER=dynamodb` (`docs/dal/d6-worker.md`): the `-worker` Lambda runs the reconcile pass
+  (overdue runs, expired leases, due routines) and `run.continue` / `routine.wakeup` jobs on the table.
