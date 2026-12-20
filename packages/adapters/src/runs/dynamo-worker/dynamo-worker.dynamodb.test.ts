@@ -110,9 +110,9 @@ describe.skipIf(!endpoint)("DynamoDB worker", () => {
     const routine = await t.routine();
     const first = await t.worker.reconcile();
     expect(first.failures).toBeGreaterThanOrEqual(1);
-    expect((await t.dal.store(ROUTINE_STORE).get(t.spaceId, routine.id))?.nextRunAt?.getTime()).toBe(
-      routine.nextRunAt?.getTime(),
-    );
+    expect(
+      (await t.dal.store(ROUTINE_STORE).get(t.spaceId, routine.id))?.nextRunAt?.getTime(),
+    ).toBe(routine.nextRunAt?.getTime());
     await t.worker.reconcile();
     expect(t.started.length).toBeGreaterThanOrEqual(1);
     const messages = await t.dal
@@ -138,9 +138,9 @@ describe.skipIf(!endpoint)("DynamoDB worker", () => {
     const routine = await t.routine();
     const result = await t.worker.reconcile();
     expect(result.routinesBusy).toBe(1);
-    expect((await t.dal.store(ROUTINE_STORE).get(t.spaceId, routine.id))?.nextRunAt?.getTime()).toBe(
-      routine.nextRunAt?.getTime(),
-    );
+    expect(
+      (await t.dal.store(ROUTINE_STORE).get(t.spaceId, routine.id))?.nextRunAt?.getTime(),
+    ).toBe(routine.nextRunAt?.getTime());
   });
 
   it("turns a one-time routine off after it fires", async () => {

@@ -104,7 +104,8 @@ export function createDynamoWorker(deps: DynamoWorkerDeps) {
       await moveOn();
       return "skipped";
     }
-    const parent = routine.threadId ?? (await deps.mainChats.find(spaceId, { botId: routine.botId }));
+    const parent =
+      routine.threadId ?? (await deps.mainChats.find(spaceId, { botId: routine.botId }));
     if (!parent) {
       await moveOn();
       return "skipped";
