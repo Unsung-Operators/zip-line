@@ -281,6 +281,39 @@ test("ZIPLINE_CHAT_STORE=dynamodb points the API and executors at the table, wit
   assert.throws(() => template({ ZIPLINE_CHAT_STORE: "mongo" }), /ZIPLINE_CHAT_STORE/);
 });
 
+test("ZIPLINE_WORKER=dynamodb deploys the worker on the table with a reconcile queue", () => {
+  const arn = "arn:aws:secretsmanager:us-east-1:840854325365:secret:zipline-nonprod-env-AbCdEf";
+  const on = { ZIPLINE_ENV_SECRET_ARN: arn, ZIPLINE_CHAT_STORE: "dynamodb" };
+  const workerVars = (env: Record<string, string>) => {
+    const fns = Object.values(template(env).template.findResources("AWS::Lambda::Function")) as {
+      Properties: { FunctionName: string; Environment?: { Variables: Record<string, string> } };
+    }[];
+    return fns.find((f) => f.Properties.FunctionName === "zipline-nonprod-worker")?.Properties
+      .Environment?.Variables;
+  };
+  // Off by default: the placeholder keeps its three queues and has no data store settings.
+  const off = template(on).template;
+  off.resourceCountIs("AWS::SQS::Queue", 24);
+  assert.equal(workerVars(on)?.DB_BACKEND, undefined);
+
+  const env = { ...on, ZIPLINE_WORKER: "dynamodb" };
+  const { template: t } = template(env);
+  // The reconcile queue and its dead-letter queue.
+  t.resourceCountIs("AWS::SQS::Queue", 26);
+  t.hasResourceProperties("AWS::SQS::Queue", { QueueName: "zipline-nonprod-reconcile" });
+  // The tick and the three run and job triggers all feed it.
+  t.resourceCountIs("AWS::SNS::Subscription", 16);
+  const vars = workerVars(env);
+  assert.equal(vars?.DB_BACKEND, "dynamodb");
+  assert.ok(vars?.DYNAMODB_TABLE);
+  assert.equal(vars?.ZIPLINE_ENV_SECRET_ARN, arn);
+  assert.equal(vars?.WAKE_SCHEDULER, "aws");
+  assert.ok(vars?.WAKE_SCHEDULER_TARGET_ARN);
+  assert.ok(!JSON.stringify(vars).includes("DATABASE_URL"));
+  assert.throws(() => template({ ZIPLINE_WORKER: "dynamodb" }), /ZIPLINE_CHAT_STORE/);
+  assert.throws(() => template({ ...on, ZIPLINE_WORKER: "mongo" }), /ZIPLINE_WORKER/);
+});
+
 test("deploy.env supplies settings that the environment may override, and blanks are unset", async () => {
   const { readDeployEnv } = await import("../bin/zipline.js");
   const { mkdtempSync, writeFileSync } = await import("node:fs");

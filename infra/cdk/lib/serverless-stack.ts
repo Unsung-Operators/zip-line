@@ -251,7 +251,14 @@ export class ZiplineServerlessStack extends Stack {
       executors[tier] = exec;
     }
 
-    const worker = fn("Worker", "worker", 512, Duration.minutes(5));
+    // The worker runs the DynamoDB worker (routines, wakeups, reconciler) when ZIPLINE_WORKER=dynamodb
+    // and `scripts/build-worker-lambda.mjs` has bundled it; otherwise it keeps the placeholder.
+    const workerBundle = fileURLToPath(new URL("../dist/worker", import.meta.url));
+    const workerCode =
+      config.workerMode === "dynamodb" && existsSync(`${workerBundle}/index.mjs`)
+        ? lambda.Code.fromAsset(workerBundle)
+        : undefined;
+    const worker = fn("Worker", "worker", 512, Duration.minutes(5), workerCode);
     table.grantReadWriteData(worker);
     bus.grantPublish(worker);
     for (const key of ["jobs", "wakeups", "fanout"] as const) {
@@ -316,6 +323,20 @@ export class ZiplineServerlessStack extends Stack {
         }
         addBusEnvironment(f);
       }
+    }
+    if (config.workerMode === "dynamodb") {
+      // The worker keeps everything in the table, like the API and executors in this mode, and reads
+      // the same secret for the model keys and anything else the run path needs.
+      const envSecret = secretsmanager.Secret.fromSecretCompleteArn(
+        this,
+        "WorkerEnvSecret",
+        config.envSecretArn,
+      );
+      envSecret.grantRead(worker);
+      worker.addEnvironment("ZIPLINE_ENV_SECRET_ARN", config.envSecretArn);
+      worker.addEnvironment("DYNAMODB_TABLE", table.tableName);
+      worker.addEnvironment("NODE_ENV", "production");
+      worker.addEnvironment("DB_BACKEND", "dynamodb");
     }
     if (lambdaExecutor) {
       for (const f of Object.values(executors)) {
@@ -406,6 +427,7 @@ export class ZiplineServerlessStack extends Stack {
       topicName: `${name}-sweep-hourly`,
     });
     // Published by the application (see apps/worker serverless-timers and apps/api reconciler-mode).
+    const triggerTopics: sns.Topic[] = [];
     for (const topic of ["run.finished", "run.lease-expired", "job.enqueued"]) {
       const trigger = new sns.Topic(
         this,
@@ -415,6 +437,7 @@ export class ZiplineServerlessStack extends Stack {
         },
       );
       for (const f of [api, worker, ...Object.values(executors)]) trigger.grantPublish(f);
+      triggerTopics.push(trigger);
     }
     // The bus envelope the subscribers unpack: a fixed id and key, no payload.
     const triggerEnvelope = (topic: string) =>
@@ -453,6 +476,40 @@ export class ZiplineServerlessStack extends Stack {
         }),
       ],
     });
+
+    // ZIPLINE_WORKER=dynamodb: the worker takes every reconciliation trigger from one queue (the
+    // schedule tick and the run and job triggers), and wake timers land on its wakeups queue. Each
+    // message runs one pass; passes are safe to overlap (docs/dal/d6-worker.md).
+    if (config.workerMode === "dynamodb") {
+      const reconcileDlq = new sqs.Queue(this, "ReconcileDlq", {
+        queueName: `${name}-reconcile-dlq`,
+        retentionPeriod: Duration.days(14),
+        enforceSSL: true,
+      });
+      const reconcileQueue = new sqs.Queue(this, "ReconcileQueue", {
+        queueName: `${name}-reconcile`,
+        visibilityTimeout: Duration.minutes(6),
+        deadLetterQueue: { queue: reconcileDlq, maxReceiveCount: 5 },
+        enforceSSL: true,
+      });
+      for (const topic of [tickTopic, ...triggerTopics]) {
+        topic.addSubscription(
+          new subs.SqsSubscription(reconcileQueue, { rawMessageDelivery: true }),
+        );
+      }
+      worker.addEventSource(
+        new sources.SqsEventSource(reconcileQueue, {
+          batchSize: 10,
+          reportBatchItemFailures: true,
+        }),
+      );
+      // A fired wake timer sends its envelope straight to the wakeups queue.
+      queues.wakeups.grantSendMessages(schedulerRole);
+      worker.addEnvironment("WAKE_SCHEDULER", "aws");
+      worker.addEnvironment("WAKE_SCHEDULER_TARGET_ARN", queues.wakeups.queueArn);
+      worker.addEnvironment("WAKE_SCHEDULER_ROLE_ARN", schedulerRole.roleArn);
+      worker.addEnvironment("WAKE_SCHEDULER_GROUP", `${name}-routines`);
+    }
 
     if (config.webHosting === "s3") {
       new ZiplineWeb(this, "Web", {
